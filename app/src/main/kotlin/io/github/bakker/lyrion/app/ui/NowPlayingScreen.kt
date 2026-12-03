@@ -70,6 +70,7 @@ fun NowPlayingScreen(state: UiState, vm: MainViewModel) {
                 actions = {
                     TextButton(onClick = vm::openLibrary) { Text("My Music") }
                     TextButton(onClick = vm::openQueue) { Text("Queue") }
+                    TextButton(onClick = vm::openPlayerSettings) { Text("Settings") }
                     if (status != null) {
                         TextButton(onClick = vm::togglePower) { Text(if (status.isPoweredOn) "Turn off" else "Turn on") }
                     }
