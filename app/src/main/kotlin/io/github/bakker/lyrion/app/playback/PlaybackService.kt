@@ -15,14 +15,24 @@ import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.common.MediaItem
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaLibraryService.LibraryParams
+import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionError
+import com.google.common.collect.ImmutableList
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
 import io.github.bakker.lyrion.app.AppLog
 import io.github.bakker.lyrion.app.LyrionApp
 import io.github.bakker.lyrion.app.ui.MainActivity
 import io.github.bakker.lyrion.core.comet.CometClient
 import io.github.bakker.lyrion.core.comet.liveOrPoll
 import io.github.bakker.lyrion.core.model.PlayerStatus
+import io.github.bakker.lyrion.core.model.ServerConfig
 import io.github.bakker.lyrion.core.rpc.LmsClient
 import io.github.bakker.lyrion.core.rpc.pause
 import io.github.bakker.lyrion.core.rpc.playerStatus
@@ -42,16 +52,20 @@ import kotlinx.coroutines.launch
  * Keeps a media session for the chosen LMS player, kept current by LMS live (Comet) updates: notification and lock-screen controls,
  * headset and Bluetooth buttons, volume keys, and pausing during phone calls.
  *
+ * It is also the media library that Android Auto browses (see [CarLibrary]): choosing an item there
+ * plays it on the chosen LMS player, and the Players tab switches which player that is.
+ *
  * The app binds to it while visible. When the LMS player is playing, Media3 keeps it running in
  * the foreground with the media notification; once playback stays paused in the background for
  * [IDLE_STOP_MS], it stops itself.
  */
 @OptIn(UnstableApi::class)
-class PlaybackService : MediaSessionService() {
+class PlaybackService : MediaLibraryService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var app: LyrionApp
     private lateinit var player: LmsRemotePlayer
-    private lateinit var session: MediaSession
+    private lateinit var session: MediaLibrarySession
+    private lateinit var carLibrary: CarLibrary
     private val httpFactory = DefaultHttpDataSource.Factory()
 
     private var target: PlaybackTarget? = null
@@ -67,14 +81,21 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         app = application as LyrionApp
-        player = LmsRemotePlayer(scope, ::fetchStatus)
+        player = LmsRemotePlayer(scope, ::fetchStatus, ::playMediaId)
+        carLibrary = CarLibrary("$packageName.artwork")
+        // Android Auto can start the service without the app having run; follow the last player.
+        if (app.playback.target.value == null) {
+            val server = app.settings.server
+            val last = app.settings.lastPlayerId
+            if (server != null && last != null) app.playback.target.value = PlaybackTarget(server, last)
+        }
         val openApp = PendingIntent.getActivity(
             this,
             0,
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        session = MediaSession.Builder(this, player)
+        session = MediaLibrarySession.Builder(this, player, LibraryCallback())
             .setSessionActivity(openApp)
             // Artwork comes from LMS, which may need the server's login.
             .setBitmapLoader(DataSourceBitmapLoader.Builder(this).setDataSourceFactory(httpFactory).build())
@@ -92,7 +113,7 @@ class PlaybackService : MediaSessionService() {
         AppLog.i(TAG, "Playback service started")
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession = session
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession = session
 
     /**
      * Swiping the app away must never pause the music on an LMS player, which Media3 would do by
@@ -183,6 +204,131 @@ class PlaybackService : MediaSessionService() {
         AppLog.i(TAG, "Nothing playing for a while; stopping")
         stopSelf()
         return true
+    }
+
+    // --- Android Auto library ---------------------------------------------------------------
+
+    private var browseClient: LmsClient? = null
+
+    /** A client for the configured server, for browsing even before a player is chosen. */
+    private fun browseClient(): LmsClient? {
+        val config: ServerConfig = app.settings.server ?: return null
+        browseClient?.let { if (it.config == config) return it }
+        return LmsClient(config).also { browseClient = it }
+    }
+
+    /** The last full list per folder, so Android Auto's pages come from one consistent list. */
+    private val childrenCache = mutableMapOf<String, List<MediaItem>>()
+    private val searchCache = mutableMapOf<String, List<MediaItem>>()
+
+    private suspend fun playMediaId(mediaId: String) {
+        when (val request = carLibrary.parse(mediaId)) {
+            is CarLibrary.PlayRequest.SwitchPlayer -> {
+                val config = app.settings.server ?: return
+                AppLog.i(TAG, "Android Auto: switching to player ${request.playerId}")
+                app.settings.lastPlayerId = request.playerId
+                val newTarget = PlaybackTarget(config, request.playerId)
+                onTarget(newTarget)
+                app.playback.target.value = newTarget
+            }
+            is CarLibrary.PlayRequest.Library -> {
+                val lms = client ?: throw IOException("No player chosen")
+                val id = target?.playerId ?: throw IOException("No player chosen")
+                carLibrary.play(lms, id, request.item)
+            }
+            null -> AppLog.w(TAG, "Android Auto: unknown item $mediaId")
+        }
+    }
+
+    private fun <T : Any> library(block: suspend () -> LibraryResult<T>): ListenableFuture<LibraryResult<T>> {
+        val future = SettableFuture.create<LibraryResult<T>>()
+        scope.launch {
+            future.set(
+                try {
+                    block()
+                } catch (e: IOException) {
+                    AppLog.w(TAG, "Android Auto browse failed: ${e.message}")
+                    LibraryResult.ofError(SessionError.ERROR_IO)
+                },
+            )
+        }
+        return future
+    }
+
+    private fun pageOf(items: List<MediaItem>, page: Int, pageSize: Int): ImmutableList<MediaItem> {
+        if (pageSize <= 0 || pageSize == Int.MAX_VALUE) return ImmutableList.copyOf(items)
+        val from = (page.toLong() * pageSize).coerceAtMost(items.size.toLong()).toInt()
+        val to = (from + pageSize).coerceAtMost(items.size)
+        return ImmutableList.copyOf(items.subList(from, to))
+    }
+
+    private inner class LibraryCallback : MediaLibrarySession.Callback {
+        override fun onGetLibraryRoot(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<MediaItem>> =
+            Futures.immediateFuture(LibraryResult.ofItem(carLibrary.root(), params))
+
+        override fun onGetChildren(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            parentId: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = library {
+            if (parentId == CarLibrary.ROOT) return@library LibraryResult.ofItemList(carLibrary.rootChildren(), params)
+            val lms = browseClient() ?: return@library LibraryResult.ofItemList(ImmutableList.of(), params)
+            val cached = childrenCache[parentId]
+            val items = if (page > 0 && cached != null) cached else carLibrary.children(lms, parentId).also { childrenCache[parentId] = it }
+            LibraryResult.ofItemList(pageOf(items, page, pageSize), params)
+        }
+
+        override fun onGetItem(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            mediaId: String,
+        ): ListenableFuture<LibraryResult<MediaItem>> {
+            val item = (listOf(carLibrary.root()) + carLibrary.rootChildren() + childrenCache.values.flatten() + searchCache.values.flatten())
+                .firstOrNull { it.mediaId == mediaId }
+            return Futures.immediateFuture(
+                if (item != null) LibraryResult.ofItem(item, null) else LibraryResult.ofError(SessionError.ERROR_BAD_VALUE),
+            )
+        }
+
+        override fun onSearch(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<Void>> = library {
+            val lms = browseClient() ?: return@library LibraryResult.ofError(SessionError.ERROR_SESSION_DISCONNECTED)
+            val results = carLibrary.search(lms, query)
+            searchCache.clear()
+            searchCache[query] = results
+            session.notifySearchResultChanged(browser, query, results.size, params)
+            LibraryResult.ofVoid()
+        }
+
+        override fun onGetSearchResult(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = library {
+            val items = searchCache[query] ?: browseClient()?.let { carLibrary.search(it, query) }.orEmpty()
+            LibraryResult.ofItemList(pageOf(items, page, pageSize), params)
+        }
+
+        /** Browse items have no stream URI: the player plays them by media id on LMS. */
+        override fun onAddMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>,
+        ): ListenableFuture<MutableList<MediaItem>> = Futures.immediateFuture(mediaItems)
     }
 
     // --- Phone calls -------------------------------------------------------------------------
