@@ -33,6 +33,7 @@ import io.github.bakker.lyrion.core.model.ServerStatus
 import io.github.bakker.lyrion.core.rpc.LmsClient
 import io.github.bakker.lyrion.core.rpc.LmsException
 import io.github.bakker.lyrion.core.rpc.PlayerControl
+import io.github.bakker.lyrion.core.rpc.BrowseCategory
 import io.github.bakker.lyrion.core.rpc.LibraryItem
 import io.github.bakker.lyrion.core.rpc.LibraryKind
 import io.github.bakker.lyrion.core.rpc.QueueAction
@@ -40,7 +41,8 @@ import io.github.bakker.lyrion.core.rpc.QueuePage
 import io.github.bakker.lyrion.core.rpc.SearchResults
 import io.github.bakker.lyrion.core.rpc.albumTracks
 import io.github.bakker.lyrion.core.rpc.albums
-import io.github.bakker.lyrion.core.rpc.artists
+import io.github.bakker.lyrion.core.rpc.browse
+import io.github.bakker.lyrion.core.rpc.workAlbums
 import io.github.bakker.lyrion.core.rpc.queueItem
 import io.github.bakker.lyrion.core.rpc.search
 import io.github.bakker.lyrion.core.rpc.clearQueue
@@ -70,8 +72,10 @@ enum class Screen { Setup, Players, NowPlaying, Queue, Library, BugReport, Setti
 /** A page in the library browser; the browser keeps a stack of these for Back. */
 sealed interface LibraryView {
     data object Home : LibraryView
-    data object Artists : LibraryView
+    /** One entry of the "My Music" home, such as Random Releases. */
+    data class Category(val category: BrowseCategory) : LibraryView
     data class Albums(val artistId: String?, val artistName: String?) : LibraryView
+    data class WorkAlbums(val work: LibraryItem) : LibraryView
     data class Tracks(val album: LibraryItem) : LibraryView
     data class Search(val term: String) : LibraryView
 }
@@ -465,9 +469,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         loadLibrary(stack.last())
     }
 
-    /** Opens an artist or album; plays a track. */
+    /** Loads the current library page again, e.g. for a new set of random releases. */
+    fun libraryRefresh() {
+        val view = state.value.libraryStack.lastOrNull() ?: return
+        _state.update { it.copy(libraryItems = null, libraryMessage = null) }
+        loadLibrary(view)
+    }
+
+    /** Opens an artist, album or work; plays a track. */
     fun libraryTap(item: LibraryItem) = when (item.kind) {
         LibraryKind.Artist -> libraryOpen(LibraryView.Albums(item.id, item.title))
+        LibraryKind.Work -> libraryOpen(LibraryView.WorkAlbums(item))
         LibraryKind.Album -> libraryOpen(LibraryView.Tracks(item))
         LibraryKind.Track -> queueLibraryItem(item, QueueAction.Play)
     }
@@ -498,7 +510,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 when (view) {
                     LibraryView.Home -> Unit
-                    LibraryView.Artists -> _state.update { it.copy(libraryItems = lms.artists().items) }
+                    is LibraryView.Category -> _state.update { it.copy(libraryItems = lms.browse(view.category).items) }
+                    is LibraryView.WorkAlbums -> _state.update { it.copy(libraryItems = lms.workAlbums(view.work).items) }
                     is LibraryView.Albums -> _state.update { it.copy(libraryItems = lms.albums(view.artistId).items) }
                     is LibraryView.Tracks -> _state.update { it.copy(libraryItems = lms.albumTracks(view.album.id).items) }
                     is LibraryView.Search -> _state.update { it.copy(searchResults = lms.search(view.term)) }
@@ -510,10 +523,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun coverUrl(item: LibraryItem): String? {
+    fun coverUrl(item: LibraryItem, size: Int = 150): String? {
         val cfg = state.value.server ?: return null
         val art = item.artworkId ?: return null
-        return io.github.bakker.lyrion.core.rpc.Library.coverUrl(cfg, art)
+        return io.github.bakker.lyrion.core.rpc.Library.coverUrl(cfg, art, size)
     }
 
     fun togglePlay() {
