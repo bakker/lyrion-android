@@ -4,6 +4,10 @@ A native Android controller and player for [Lyrion Music Server](https://lyrion.
 
 > **Status: early development.** Phase 1 (foundations) is in progress. Nothing is ready for daily use yet.
 
+## Try it
+
+The latest development build is always at **[lyrion-android-nightly.apk](https://github.com/bakker/lyrion-android/releases/download/nightly/lyrion-android-nightly.apk)** (rebuilt on every change to `main`; allow installs from unknown sources). Expect rough edges.
+
 ## Goals
 
 - **Controller** with the depth of [lms-material](https://github.com/CDrummond/lms-material): browse the library, apps and radio, control every player, manage the queue, sync groups and player settings.
