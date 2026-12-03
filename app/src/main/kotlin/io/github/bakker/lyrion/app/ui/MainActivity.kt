@@ -28,10 +28,12 @@ class MainActivity : ComponentActivity() {
                 val state by viewModel.state.collectAsStateWithLifecycle()
                 BackHandler(enabled = state.screen == Screen.BugReport) { viewModel.closeBugReport() }
                 BackHandler(enabled = state.screen == Screen.NowPlaying) { viewModel.closePlayer() }
+                BackHandler(enabled = state.screen == Screen.Queue) { viewModel.closeQueue() }
                 when (state.screen) {
                     Screen.Setup -> SetupScreen(state, viewModel)
                     Screen.Players -> PlayersScreen(state, viewModel)
                     Screen.NowPlaying -> NowPlayingScreen(state, viewModel)
+                    Screen.Queue -> QueueScreen(state, viewModel)
                     Screen.BugReport -> BugReportScreen(state, viewModel)
                 }
             }

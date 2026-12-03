@@ -25,7 +25,13 @@ import io.github.bakker.lyrion.core.model.ServerStatus
 import io.github.bakker.lyrion.core.rpc.LmsClient
 import io.github.bakker.lyrion.core.rpc.LmsException
 import io.github.bakker.lyrion.core.rpc.PlayerControl
+import io.github.bakker.lyrion.core.rpc.QueuePage
+import io.github.bakker.lyrion.core.rpc.clearQueue
+import io.github.bakker.lyrion.core.rpc.moveInQueue
 import io.github.bakker.lyrion.core.rpc.next
+import io.github.bakker.lyrion.core.rpc.playQueueIndex
+import io.github.bakker.lyrion.core.rpc.queue
+import io.github.bakker.lyrion.core.rpc.removeFromQueue
 import io.github.bakker.lyrion.core.rpc.playPause
 import io.github.bakker.lyrion.core.rpc.playerStatus
 import io.github.bakker.lyrion.core.rpc.previous
@@ -42,7 +48,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class Screen { Setup, Players, NowPlaying, BugReport }
+enum class Screen { Setup, Players, NowPlaying, Queue, BugReport }
 
 data class UiState(
     val screen: Screen = Screen.Setup,
@@ -61,6 +67,7 @@ data class UiState(
     val playerStatus: PlayerStatus? = null,
     /** Artwork URL for the current track, already resized by the server. */
     val artworkUrl: String? = null,
+    val queue: QueuePage? = null,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -179,7 +186,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // --- Now playing ---------------------------------------------------------------------
 
     fun openPlayer(playerId: String) {
-        _state.update { it.copy(screen = Screen.NowPlaying, selectedPlayerId = playerId, playerStatus = null, artworkUrl = null) }
+        _state.update {
+            it.copy(screen = Screen.NowPlaying, selectedPlayerId = playerId, playerStatus = null, artworkUrl = null, queue = null)
+        }
         startPolling(playerId)
     }
 
@@ -209,6 +218,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val lms = client ?: return
         try {
             val status = lms.playerStatus(playerId)
+            val old = state.value.playerStatus
+            if (state.value.screen == Screen.Queue &&
+                (old?.queueIndex != status.queueIndex || old?.queueLength != status.queueLength)
+            ) {
+                loadQueue()
+            }
             _state.update {
                 it.copy(playerStatus = status, artworkUrl = PlayerControl.artworkUrl(lms.config, status), error = null)
             }
@@ -232,6 +247,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    // --- Queue -----------------------------------------------------------------------------
+
+    fun openQueue() {
+        _state.update { it.copy(screen = Screen.Queue) }
+        viewModelScope.launch { loadQueue() }
+    }
+
+    fun closeQueue() {
+        _state.update { it.copy(screen = Screen.NowPlaying) }
+    }
+
+    private suspend fun loadQueue() {
+        val lms = client ?: return
+        val id = state.value.selectedPlayerId ?: return
+        try {
+            val page = lms.queue(id)
+            _state.update { it.copy(queue = page) }
+        } catch (e: IOException) {
+            AppLog.w(TAG, "Loading queue failed", e)
+            _state.update { it.copy(error = "Could not load the queue.") }
+        }
+    }
+
+    /** Runs a queue edit, then reloads both the queue and the player status. */
+    private fun queueCommand(block: suspend LmsClient.(String) -> Unit) {
+        val lms = client ?: return
+        val id = state.value.selectedPlayerId ?: return
+        viewModelScope.launch {
+            try {
+                lms.block(id)
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Queue command failed", e)
+                _state.update { it.copy(error = "Command failed: ${e.message}") }
+            }
+            loadQueue()
+            fetchStatus(id)
+        }
+    }
+
+    fun playFromQueue(index: Int) = queueCommand { playQueueIndex(it, index) }
+    fun removeFromQueueAt(index: Int) = queueCommand { removeFromQueue(it, index) }
+    fun moveQueueItem(from: Int, to: Int) = queueCommand { moveInQueue(it, from, to) }
+    fun clearWholeQueue() = queueCommand { clearQueue(it) }
 
     fun togglePlay() {
         val mode = state.value.playerStatus?.mode ?: return
