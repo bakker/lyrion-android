@@ -69,6 +69,12 @@ class SettingsStore(context: Context) {
         get() = prefs.getString(KEY_DEVICE_ID, null)?.let { java.util.UUID.fromString(it) }
             ?: java.util.UUID.randomUUID().also { id -> prefs.edit { putString(KEY_DEVICE_ID, id.toString()) } }
 
+    /** The Don't Stop The Music provider last used on a player, so Repeat can switch it back on. */
+    fun lastDstmProvider(playerId: String): String? = prefs.getString(KEY_DSTM_PREFIX + playerId, null)
+
+    fun setLastDstmProvider(playerId: String, provider: String) =
+        prefs.edit { putString(KEY_DSTM_PREFIX + playerId, provider) }
+
     private companion object {
         const val KEY_HOST = "server_host"
         const val KEY_PORT = "server_port"
@@ -81,5 +87,6 @@ class SettingsStore(context: Context) {
         const val KEY_LOCAL_PLAYER = "local_player"
         const val KEY_LOCAL_PLAYER_NAME = "local_player_name"
         const val KEY_DEVICE_ID = "device_id"
+        const val KEY_DSTM_PREFIX = "dstm_provider_"
     }
 }

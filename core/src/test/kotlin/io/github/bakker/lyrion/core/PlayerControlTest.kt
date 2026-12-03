@@ -46,7 +46,7 @@ class PlayerControlTest {
         server.enqueue(
             MockResponse().setBody(
                 """{"result":{"player_name":"Kitchen","player_connected":1,"power":1,"mode":"play",
-                "time":83.52,"duration":245.3,"mixer volume":-35,"playlist_cur_index":"2","playlist_tracks":12,
+                "time":83.52,"duration":245.3,"mixer volume":-35,"playlist_cur_index":"2","playlist_tracks":12,"playlist shuffle":2,"playlist repeat":"2",
                 "playlist_loop":[{"playlist index":2,"id":1234,"title":"Wish You Were Here","artist":"Pink Floyd",
                 "album":"Wish You Were Here","duration":"334.2","coverid":"ab12cd34"}]}}""",
             ),
@@ -59,6 +59,8 @@ class PlayerControlTest {
         assertTrue(s.isMuted)
         assertEquals(2, s.queueIndex)
         assertEquals(12, s.queueLength)
+        assertEquals(io.github.bakker.lyrion.core.model.ShuffleMode.Releases, s.shuffle)
+        assertEquals(io.github.bakker.lyrion.core.model.RepeatMode.Queue, s.repeat)
         assertEquals("Pink Floyd", s.currentTrack!!.artist)
         assertEquals(
             "http://${server.hostName}:${server.port}/music/ab12cd34/cover_300x300_o",
@@ -77,6 +79,7 @@ class PlayerControlTest {
         assertEquals(PlayMode.Stop, s.mode)
         assertFalse(s.isPoweredOn)
         assertNull(s.currentTrack)
+        assertEquals(io.github.bakker.lyrion.core.model.ShuffleMode.Off, s.shuffle)
         assertNull(PlayerControl.artworkUrl(ServerConfig("h"), s))
 
         val radio = Json.parseToJsonElement(
