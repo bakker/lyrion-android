@@ -13,6 +13,7 @@ import io.github.bakker.lyrion.core.model.PlayerStatus
 import io.github.bakker.lyrion.core.model.ServerConfig
 import io.github.bakker.lyrion.core.model.Track
 import kotlin.math.abs
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -107,3 +108,16 @@ object PlayerControl {
 
     private fun JsonObject.num(key: String): Double? = str(key)?.toDoubleOrNull()
 }
+
+/** Live status of [playerId]: pushed by LMS on every change, and at least every 30 seconds. */
+fun io.github.bakker.lyrion.core.comet.CometClient.playerStatusUpdates(playerId: String): kotlinx.coroutines.flow.Flow<PlayerStatus> =
+    subscription(
+        playerId,
+        listOf("status", "-", "1", STATUS_TAGS, "subscribe:30"),
+        "playerstatus/" + io.github.bakker.lyrion.core.comet.CometClient.channelId(playerId),
+    ).map { PlayerControl.parseStatus(playerId, it) }
+
+/** Live server status (players, their power and play state), pushed on change and every 60 seconds. */
+fun io.github.bakker.lyrion.core.comet.CometClient.serverStatusUpdates(): kotlinx.coroutines.flow.Flow<io.github.bakker.lyrion.core.model.ServerStatus> =
+    subscription(null, listOf("serverstatus", "0", "999", "subscribe:60"), "serverstatus")
+        .map { LmsClient.parseServerStatus(it) }
