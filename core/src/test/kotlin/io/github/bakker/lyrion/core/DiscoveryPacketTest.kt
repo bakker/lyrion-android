@@ -56,3 +56,42 @@ class DiscoveryPacketTest {
         assertNull(DiscoveryPacket.parse(DiscoveryPacket.request(), 21, "x"))
     }
 }
+
+class ServerDiscoveryTest {
+    private fun v4(s: String) = java.net.InetAddress.getByName(s) as java.net.Inet4Address
+
+    @Test
+    fun computesSubnetBroadcast() {
+        val sd = io.github.bakker.lyrion.core.discovery.ServerDiscovery
+        assertEquals("192.168.1.255", sd.subnetBroadcast(v4("192.168.1.20"), 24).hostAddress)
+        assertEquals("10.0.15.255", sd.subnetBroadcast(v4("10.0.8.3"), 20).hostAddress)
+        assertEquals("172.16.5.7", sd.subnetBroadcast(v4("172.16.5.7"), 32).hostAddress)
+    }
+
+    /** Issue #7: one refused target (EPERM under a VPN) must not stop the others from being tried. */
+    @Test
+    fun keepsGoingWhenOneTargetFails() = kotlinx.coroutines.runBlocking {
+        val errors = mutableListOf<String>()
+        // A fake LMS on localhost that answers discovery packets.
+        java.net.DatagramSocket(0, java.net.InetAddress.getLoopbackAddress()).use { fake ->
+            val responder = Thread {
+                val buf = ByteArray(1500)
+                val p = java.net.DatagramPacket(buf, buf.size)
+                fake.receive(p)
+                val name = "lms".toByteArray(); val port = "9000".toByteArray()
+                val answer = byteArrayOf('E'.code.toByte()) + "NAME".toByteArray() + name.size.toByte() + name +
+                    "JSON".toByteArray() + port.size.toByte() + port
+                fake.send(java.net.DatagramPacket(answer, answer.size, p.socketAddress))
+            }.apply { start() }
+            val discovery = io.github.bakker.lyrion.core.discovery.ServerDiscovery(
+                // An unusable target first (refused or ignored depending on the OS), then the fake server.
+                targets = listOf(java.net.InetAddress.getByName("0.0.0.0"), java.net.InetAddress.getLoopbackAddress()),
+                port = fake.localPort,
+                onSendError = { addr, e -> errors += "${addr.hostAddress}: ${e.message}" },
+            )
+            val servers = discovery.discover(timeoutMillis = 1500, attempts = 1)
+            responder.join(2000)
+            assertEquals(listOf("lms"), servers.map { it.name })
+        }
+    }
+}
