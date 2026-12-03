@@ -25,7 +25,16 @@ import io.github.bakker.lyrion.core.model.ServerStatus
 import io.github.bakker.lyrion.core.rpc.LmsClient
 import io.github.bakker.lyrion.core.rpc.LmsException
 import io.github.bakker.lyrion.core.rpc.PlayerControl
+import io.github.bakker.lyrion.core.rpc.LibraryItem
+import io.github.bakker.lyrion.core.rpc.LibraryKind
+import io.github.bakker.lyrion.core.rpc.QueueAction
 import io.github.bakker.lyrion.core.rpc.QueuePage
+import io.github.bakker.lyrion.core.rpc.SearchResults
+import io.github.bakker.lyrion.core.rpc.albumTracks
+import io.github.bakker.lyrion.core.rpc.albums
+import io.github.bakker.lyrion.core.rpc.artists
+import io.github.bakker.lyrion.core.rpc.queueItem
+import io.github.bakker.lyrion.core.rpc.search
 import io.github.bakker.lyrion.core.rpc.clearQueue
 import io.github.bakker.lyrion.core.rpc.moveInQueue
 import io.github.bakker.lyrion.core.rpc.next
@@ -48,7 +57,16 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class Screen { Setup, Players, NowPlaying, Queue, BugReport }
+enum class Screen { Setup, Players, NowPlaying, Queue, Library, BugReport }
+
+/** A page in the library browser; the browser keeps a stack of these for Back. */
+sealed interface LibraryView {
+    data object Home : LibraryView
+    data object Artists : LibraryView
+    data class Albums(val artistId: String?, val artistName: String?) : LibraryView
+    data class Tracks(val album: LibraryItem) : LibraryView
+    data class Search(val term: String) : LibraryView
+}
 
 data class UiState(
     val screen: Screen = Screen.Setup,
@@ -68,6 +86,11 @@ data class UiState(
     /** Artwork URL for the current track, already resized by the server. */
     val artworkUrl: String? = null,
     val queue: QueuePage? = null,
+    val libraryStack: List<LibraryView> = emptyList(),
+    val libraryItems: List<LibraryItem>? = null,
+    val searchResults: SearchResults? = null,
+    /** Short confirmation such as "Added to queue", cleared on the next action. */
+    val libraryMessage: String? = null,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -291,6 +314,80 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun removeFromQueueAt(index: Int) = queueCommand { removeFromQueue(it, index) }
     fun moveQueueItem(from: Int, to: Int) = queueCommand { moveInQueue(it, from, to) }
     fun clearWholeQueue() = queueCommand { clearQueue(it) }
+
+    // --- Library -------------------------------------------------------------------------
+
+    fun openLibrary() {
+        _state.update { it.copy(screen = Screen.Library, libraryStack = listOf(LibraryView.Home), libraryMessage = null) }
+    }
+
+    fun libraryOpen(view: LibraryView) {
+        _state.update {
+            it.copy(libraryStack = it.libraryStack + view, libraryItems = null, searchResults = null, libraryMessage = null)
+        }
+        loadLibrary(view)
+    }
+
+    fun libraryBack() {
+        val stack = state.value.libraryStack.dropLast(1)
+        if (stack.isEmpty()) {
+            _state.update { it.copy(screen = Screen.NowPlaying, libraryStack = emptyList()) }
+            return
+        }
+        _state.update { it.copy(libraryStack = stack, libraryItems = null, searchResults = null, libraryMessage = null) }
+        loadLibrary(stack.last())
+    }
+
+    /** Opens an artist or album; plays a track. */
+    fun libraryTap(item: LibraryItem) = when (item.kind) {
+        LibraryKind.Artist -> libraryOpen(LibraryView.Albums(item.id, item.title))
+        LibraryKind.Album -> libraryOpen(LibraryView.Tracks(item))
+        LibraryKind.Track -> queueLibraryItem(item, QueueAction.Play)
+    }
+
+    fun queueLibraryItem(item: LibraryItem, action: QueueAction) {
+        val lms = client ?: return
+        val id = state.value.selectedPlayerId ?: return
+        viewModelScope.launch {
+            try {
+                lms.queueItem(id, item, action)
+                val msg = when (action) {
+                    QueueAction.Play -> "Playing ${item.title}"
+                    QueueAction.Add -> "Added ${item.title} to the queue"
+                    QueueAction.PlayNext -> "${item.title} plays next"
+                }
+                _state.update { it.copy(libraryMessage = msg) }
+                fetchStatus(id)
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Queueing failed", e)
+                _state.update { it.copy(libraryMessage = "Could not do that: ${e.message}") }
+            }
+        }
+    }
+
+    private fun loadLibrary(view: LibraryView) {
+        val lms = client ?: return
+        viewModelScope.launch {
+            try {
+                when (view) {
+                    LibraryView.Home -> Unit
+                    LibraryView.Artists -> _state.update { it.copy(libraryItems = lms.artists().items) }
+                    is LibraryView.Albums -> _state.update { it.copy(libraryItems = lms.albums(view.artistId).items) }
+                    is LibraryView.Tracks -> _state.update { it.copy(libraryItems = lms.albumTracks(view.album.id).items) }
+                    is LibraryView.Search -> _state.update { it.copy(searchResults = lms.search(view.term)) }
+                }
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Library request failed", e)
+                _state.update { it.copy(libraryItems = emptyList(), libraryMessage = "Could not load: ${e.message}") }
+            }
+        }
+    }
+
+    fun coverUrl(item: LibraryItem): String? {
+        val cfg = state.value.server ?: return null
+        val art = item.artworkId ?: return null
+        return io.github.bakker.lyrion.core.rpc.Library.coverUrl(cfg, art)
+    }
 
     fun togglePlay() {
         val mode = state.value.playerStatus?.mode ?: return
