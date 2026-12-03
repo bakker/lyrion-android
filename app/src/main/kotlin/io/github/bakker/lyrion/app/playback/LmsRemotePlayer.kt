@@ -51,6 +51,8 @@ class LmsRemotePlayer(
     private val scope: CoroutineScope,
     /** Fetches the status again after a command, so the notification catches up right away. */
     private val refreshNow: suspend () -> Unit,
+    /** Plays a browse item chosen in Android Auto or another media browser, by its media id. */
+    private val playMediaId: suspend (String) -> Unit,
 ) : SimpleBasePlayer(Looper.getMainLooper()) {
 
     private var client: LmsClient? = null
@@ -87,7 +89,8 @@ class LmsRemotePlayer(
         if (lms == null || s == null || track == null) {
             currentIndex = 0
             return State.Builder()
-                .setAvailableCommands(Player.Commands.EMPTY)
+                // Android Auto can still start something from the library with no track loaded.
+                .setAvailableCommands(BROWSE_COMMANDS)
                 .setPlaybackState(Player.STATE_IDLE)
                 .build()
         }
@@ -128,6 +131,7 @@ class LmsRemotePlayer(
                 Player.COMMAND_SEEK_TO_PREVIOUS,
                 Player.COMMAND_SEEK_TO_NEXT,
             )
+            .addAll(BROWSE_COMMANDS)
             .addIf(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, hasPrevious)
             .addIf(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, hasNext)
             .addIf(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, seekable)
@@ -158,6 +162,30 @@ class LmsRemotePlayer(
             }
             .build()
     }
+
+    override fun handleSetMediaItems(
+        mediaItems: List<MediaItem>,
+        startIndex: Int,
+        startPositionMs: Long,
+    ): ListenableFuture<*> {
+        val item = mediaItems.getOrNull(if (startIndex == C.INDEX_UNSET) 0 else startIndex)
+            ?: return Futures.immediateVoidFuture()
+        val done = SettableFuture.create<Unit>()
+        scope.launch {
+            try {
+                playMediaId(item.mediaId)
+                refreshNow()
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Could not play ${item.mediaId}: ${e.message}")
+            } finally {
+                done.set(Unit)
+            }
+        }
+        return done
+    }
+
+    // Nothing to prepare: the LMS player does the playing.
+    override fun handlePrepare(): ListenableFuture<*> = Futures.immediateVoidFuture()
 
     private fun placeholder(index: Int) =
         MediaItemData.Builder("q$index")
@@ -215,5 +243,8 @@ class LmsRemotePlayer(
     private companion object {
         const val TAG = "RemotePlayer"
         const val VOLUME_STEP = 5
+        val BROWSE_COMMANDS: Player.Commands = Player.Commands.Builder()
+            .addAll(Player.COMMAND_SET_MEDIA_ITEM, Player.COMMAND_CHANGE_MEDIA_ITEMS, Player.COMMAND_PREPARE)
+            .build()
     }
 }
