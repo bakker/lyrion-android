@@ -141,7 +141,7 @@ fun SetupScreen(state: UiState, vm: MainViewModel) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Or enter the address", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Away from home, use a VPN such as Tailscale and enter the server's VPN address.",
+                    "Away from home, connect your VPN (such as Tailscale) and search again, or enter the server's VPN address.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 OutlinedTextField(
