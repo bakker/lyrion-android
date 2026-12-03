@@ -1,0 +1,109 @@
+/*
+ * This file is part of Lyrion-android, a native Android client and player for Lyrion Music Server.
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version. See the LICENSE file for details.
+ */
+
+package io.github.bakker.lyrion.core.rpc
+
+import io.github.bakker.lyrion.core.model.PlayMode
+import io.github.bakker.lyrion.core.model.PlayerStatus
+import io.github.bakker.lyrion.core.model.ServerConfig
+import io.github.bakker.lyrion.core.model.Track
+import kotlin.math.abs
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+
+/** Status tags: a artist, l album, d duration, c coverid, K artwork_url, N remote title, x remote flag. */
+private const val STATUS_TAGS = "tags:alcdKNx"
+
+suspend fun LmsClient.playerStatus(playerId: String): PlayerStatus =
+    PlayerControl.parseStatus(playerId, request(playerId, "status", "-", 1, STATUS_TAGS))
+
+suspend fun LmsClient.play(playerId: String) { request(playerId, "play") }
+suspend fun LmsClient.pause(playerId: String) { request(playerId, "pause", 1) }
+suspend fun LmsClient.resume(playerId: String) { request(playerId, "pause", 0) }
+suspend fun LmsClient.stop(playerId: String) { request(playerId, "stop") }
+suspend fun LmsClient.next(playerId: String) { request(playerId, "playlist", "index", "+1") }
+suspend fun LmsClient.previous(playerId: String) { request(playerId, "playlist", "index", "-1") }
+suspend fun LmsClient.seek(playerId: String, seconds: Double) { request(playerId, "time", PlayerControl.formatSeconds(seconds)) }
+suspend fun LmsClient.setVolume(playerId: String, volume: Int) { request(playerId, "mixer", "volume", volume.coerceIn(0, 100)) }
+suspend fun LmsClient.setMuted(playerId: String, muted: Boolean) { request(playerId, "mixer", "muting", if (muted) 1 else 0) }
+suspend fun LmsClient.setPower(playerId: String, on: Boolean) { request(playerId, "power", if (on) 1 else 0) }
+
+/** Toggles between playing and paused; starts playback when stopped. */
+suspend fun LmsClient.playPause(playerId: String, current: PlayMode) = when (current) {
+    PlayMode.Play -> pause(playerId)
+    PlayMode.Pause -> resume(playerId)
+    PlayMode.Stop -> play(playerId)
+}
+
+object PlayerControl {
+    fun parseStatus(playerId: String, r: JsonObject): PlayerStatus {
+        val rawVolume = r.num("mixer volume")?.toInt() ?: 0
+        val track = (r["playlist_loop"] as? JsonArray)?.firstOrNull() as? JsonObject
+        return PlayerStatus(
+            playerId = playerId,
+            playerName = r.str("player_name"),
+            mode = when (r.str("mode")) {
+                "play" -> PlayMode.Play
+                "pause" -> PlayMode.Pause
+                else -> PlayMode.Stop
+            },
+            isPoweredOn = r.str("power") == "1",
+            isConnected = r.str("player_connected")?.let { it == "1" } ?: true,
+            position = r.num("time") ?: 0.0,
+            duration = r.num("duration")?.takeIf { it > 0 },
+            volume = abs(rawVolume),
+            isMuted = rawVolume < 0,
+            queueIndex = r.num("playlist_cur_index")?.toInt(),
+            queueLength = r.num("playlist_tracks")?.toInt() ?: 0,
+            currentTrack = track?.let(::parseTrack),
+            volumeFixed = r.str("digital_volume_control") == "0",
+        )
+    }
+
+    fun parseTrack(t: JsonObject): Track {
+        val remote = t.str("remote") == "1"
+        // For radio streams the station is in "title" and the song in "remote_title" / "artist".
+        val title = t.str("title") ?: t.str("remote_title") ?: "Unknown"
+        return Track(
+            id = t.str("id"),
+            title = title,
+            artist = t.str("artist")?.takeIf { it.isNotBlank() },
+            album = t.str("album")?.takeIf { it.isNotBlank() },
+            duration = t.num("duration")?.takeIf { it > 0 },
+            coverId = t.str("coverid")?.takeIf { it.isNotBlank() && it != "0" },
+            artworkUrl = t.str("artwork_url")?.takeIf { it.isNotBlank() },
+            isRemote = remote,
+        )
+    }
+
+    /**
+     * Artwork URL for [status]'s current track at [size] pixels, or null when there is none.
+     * Uses the server's resizer so the phone never downloads full-size images.
+     */
+    fun artworkUrl(config: ServerConfig, status: PlayerStatus, size: Int = 600): String? {
+        val track = status.currentTrack ?: return null
+        track.coverId?.let { return config.baseUrl + "music/$it/cover_${size}x${size}_o" }
+        val art = track.artworkUrl ?: return config.baseUrl + "music/current/cover_${size}x${size}_o?player=${status.playerId}"
+        return when {
+            art.startsWith("http://") || art.startsWith("https://") ->
+                // Let LMS proxy and resize remote images; it also handles hosts the phone can't reach.
+                config.baseUrl + "imageproxy/" + java.net.URLEncoder.encode(art, Charsets.UTF_8) + "/image_${size}x${size}_o"
+            else -> config.baseUrl + art.removePrefix("/")
+        }
+    }
+
+    fun formatSeconds(seconds: Double): String = "%.1f".format(java.util.Locale.ROOT, seconds.coerceAtLeast(0.0))
+
+    private fun JsonObject.str(key: String): String? =
+        (this[key] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull
+
+    private fun JsonObject.num(key: String): Double? = str(key)?.toDoubleOrNull()
+}
