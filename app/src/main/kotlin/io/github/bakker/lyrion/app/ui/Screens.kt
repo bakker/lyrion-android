@@ -382,6 +382,7 @@ fun SettingsScreen(
     state: UiState,
     vm: MainViewModel,
     changePauseOnCall: (Boolean) -> Unit,
+    changeLocalPlayer: (Boolean) -> Unit,
     openAppSettings: () -> Unit,
 ) {
     Scaffold(
@@ -393,6 +394,22 @@ fun SettingsScreen(
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())) {
+            Text(
+                "This phone",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            ListItem(
+                headlineContent = { Text("Use this phone as a player") },
+                supportingContent = {
+                    Text(
+                        "The phone shows up in Lyrion as a player, like a Squeezebox. Music plays through the " +
+                            "phone's speaker, headphones or Bluetooth. You can rename it in LMS.",
+                    )
+                },
+                trailingContent = { Switch(checked = state.localPlayerEnabled, onCheckedChange = changeLocalPlayer) },
+            )
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Text(
                 "Phone calls",
                 style = MaterialTheme.typography.titleMedium,

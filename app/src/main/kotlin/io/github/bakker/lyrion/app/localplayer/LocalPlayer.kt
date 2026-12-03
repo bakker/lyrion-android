@@ -1,0 +1,388 @@
+/*
+ * This file is part of Lyrion-android, a native Android client and player for Lyrion Music Server.
+ *
+ * Ported from Squeeze Client (de.maniac103.squeezeclient.service.localplayer),
+ * Copyright (c) 2025 Danny Baumann, GPL-3.0-or-later. Changes: no Koin (OkHttp client passed
+ * in), volume always applied to the player (no volume-mode preference), network wake mode,
+ * music audio attributes, debug event logger removed.
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version. See the LICENSE file for details.
+ */
+
+package io.github.bakker.lyrion.app.localplayer
+
+import android.content.Context
+import android.media.AudioTimestamp
+import android.net.Uri
+import android.util.Log
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.audio.AudioProcessorChain
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.TransferListener
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.source.BundledExtractorsAdapter
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
+import androidx.media3.exoplayer.source.ProgressiveMediaExtractor
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.extractor.DefaultExtractorsFactory
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.DurationUnit
+import kotlin.time.toDuration
+import okhttp3.OkHttpClient
+import okhttp3.Response
+
+class LocalPlayer(
+    context: Context,
+    private val onPlaybackReady: (buffering: Boolean) -> Unit = {},
+    private val onPlaybackAdvancedToNextTrack: () -> Unit = {},
+    private val onPauseStateChanged: (paused: Boolean) -> Unit = {},
+    private val onPlaybackEnded: (streamEnded: Boolean) -> Unit = {},
+    private val onPlaybackError: () -> Unit = {},
+    private val onDecoderLoadFinished: () -> Unit = {},
+    onDecodingFinished: () -> Unit = {},
+    onAudioStreamFlushed: () -> Unit = {},
+    private val onHeadersReceived: (response: Response) -> Unit = {},
+    private val onMetadataReceived: (title: CharSequence, artworkUri: Uri?) -> Unit = { _, _ -> },
+    private val httpClient: OkHttpClient = OkHttpClient(),
+) : Player.Listener {
+    private val dataSourceFactory: HttpDataSource.Factory
+    private val player: ExoPlayer
+    private var lastPlaybackState = Player.STATE_IDLE
+    private val flacMetadataCache = FlacMetadataCache()
+
+    @UnstableApi
+    private lateinit var transferListener: NetworkTransferListener
+
+    var paused: Boolean
+        get() = !player.playWhenReady
+        set(value) {
+            player.playWhenReady = !value
+        }
+
+    val playingTitle get() = player.mediaMetadata.title
+
+    val totalTransferredBytes
+        @OptIn(UnstableApi::class)
+        get() = transferListener.totalBytesTransferred
+
+    val readyForPlaybackOrBuffering get() =
+        player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING
+    val readyForPlayback get() = player.playbackState == Player.STATE_READY
+    val isPlaying get() = player.playbackState == Player.STATE_READY && player.playWhenReady
+
+    var volume: Float
+        get() = lastSetVolume ?: 0F
+        set(value) {
+            lastSetVolume = value
+            updatePlayerVolume(true)
+        }
+
+    private var lastSetVolume: Float? = null
+    private var playerInternalVolume = 1F
+    private var currentReplayGain = 1F
+
+    @UnstableApi
+    private val audioProcessor = LocalPlayerAudioProcessor(
+        resetCallback = onAudioStreamFlushed,
+        endOfStreamCallback = onDecodingFinished
+    )
+    private val audioOutputProvider = LocalPlayerAudioOutputProvider(
+        AudioTrackAudioOutputProvider.Builder(context).build()
+    )
+    private val playbackPositionTimestamp = AudioTimestamp()
+
+    init {
+        dataSourceFactory = initDataSourceFactory()
+        player = initPlayer(context)
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun initDataSourceFactory(): HttpDataSource.Factory {
+        val client = httpClient.newBuilder()
+            .addInterceptor { chain ->
+                val response = chain.proceed(chain.request())
+                onHeadersReceived(response)
+                response
+            }
+            .build()
+
+        transferListener = NetworkTransferListener()
+        return OkHttpDataSource.Factory(client)
+            .setTransferListener(transferListener)
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun initPlayer(context: Context): ExoPlayer {
+        // Resume quickly after a rebuffer: when the next track hasn't fully buffered by the
+        // time the current one ends, the default 2 s buffer-for-playback-after-rebuffer causes
+        // an audible pause at the track boundary.
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
+                DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
+                DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS,
+                500
+            )
+            .build()
+        val player = ExoPlayer.Builder(context)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setRenderersFactory(AudioSinkOverridingFactory(context))
+            .setLoadControl(loadControl)
+            // Keep Wi-Fi and the CPU awake while streaming with the screen off.
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            // LMS decides when to play and pause; don't take audio focus behind its back.
+            .setAudioAttributes(
+                AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
+                false,
+            )
+            .build()
+        // The server sends the next track's stream command while the current track is still
+        // playing. Pre-buffer it so it's ready once playback reaches the playlist item,
+        // which is required for gapless track transitions.
+        player.preloadConfiguration =
+            ExoPlayer.PreloadConfiguration(30.seconds.inWholeMicroseconds)
+        player.addListener(this)
+        player.addAnalyticsListener(object : AnalyticsListener {
+            override fun onLoadCompleted(
+                eventTime: AnalyticsListener.EventTime,
+                loadEventInfo: LoadEventInfo,
+                mediaLoadData: MediaLoadData
+            ) {
+                onDecoderLoadFinished()
+            }
+        })
+        return player
+    }
+
+    @OptIn(UnstableApi::class)
+    fun play(
+        uri: Uri,
+        mimeType: String?,
+        headers: Map<String, String>,
+        replayGain: Float,
+        autoStart: Boolean
+    ) {
+        val mediaItem = MediaItem.Builder()
+            .setUri(uri)
+            .setMimeType(mimeType)
+            .build()
+        val dataSourceFactoryForHeaders = DataSource.Factory {
+            val dataSource = dataSourceFactory.createDataSource()
+            headers.forEach { (k, v) -> dataSource.setRequestProperty(k, v) }
+            dataSource
+        }
+
+        val extractorFactory: ProgressiveMediaExtractor.Factory = { _ ->
+            if (mimeType == null) {
+                BundledExtractorsAdapter(DefaultExtractorsFactory())
+            } else {
+                LocalPlayerMediaExtractor(mimeType, flacMetadataCache)
+            }
+        }
+
+        val mediaSourceFactory = ProgressiveMediaSource.Factory(
+            dataSourceFactoryForHeaders,
+            extractorFactory
+        )
+        val mediaSource = mediaSourceFactory.createMediaSource(mediaItem)
+
+        currentReplayGain = replayGain
+
+        if (player.playbackState == Player.STATE_IDLE) {
+            player.setMediaSource(mediaSource)
+            player.prepare()
+            player.playWhenReady = autoStart
+        } else {
+            player.addMediaSource(mediaSource)
+        }
+    }
+
+    fun stop() {
+        player.stop()
+    }
+
+    fun release() {
+        player.release()
+    }
+
+    @OptIn(UnstableApi::class)
+    fun skipAhead(duration: Duration) {
+        audioProcessor.skipAhead(duration)
+    }
+
+    @OptIn(UnstableApi::class)
+    fun determinePlaybackPosition(nowNanos: Long): Duration {
+        val track = audioOutputProvider
+            .latestAudioTrack
+            ?.takeIf { readyForPlaybackOrBuffering && audioProcessor.hasProcessedData }
+        if (track?.getTimestamp(playbackPositionTimestamp) == true) {
+            val timestampAge = (nowNanos - playbackPositionTimestamp.nanoTime)
+                .toDuration(DurationUnit.NANOSECONDS)
+            val framesElapsed =
+                playbackPositionTimestamp.framePosition + audioProcessor.skippedFrames
+            val position = framesElapsed / track.sampleRate.toDouble()
+            return position.toDuration(DurationUnit.SECONDS) + timestampAge
+        }
+        // Fall back to ExoPlayer's own position estimate (e.g. when the AudioTrack
+        // timestamp isn't available). The server needs a correct position to deliver the
+        // next track in time for gapless playback.
+        return player.currentPosition.coerceAtLeast(0).toDuration(DurationUnit.MILLISECONDS)
+    }
+
+    @OptIn(UnstableApi::class)
+    fun estimateBufferFullnessAndSize(): Pair<Int, Int> {
+        val bufferedDurationMs = (player.bufferedPosition - player.currentPosition)
+            .toInt()
+            .takeIf { it >= 0 }
+            ?: 0
+        // At a maximum, the player will rebuffer its max buffer duration when it reaches its
+        // min buffer duration, so the maximum buffered duration is the sum of both
+        val maxBufferDurationMs =
+            DefaultLoadControl.DEFAULT_MAX_BUFFER_MS + DefaultLoadControl.DEFAULT_MIN_BUFFER_MS
+        return bufferedDurationMs to maxBufferDurationMs
+    }
+
+    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+        Log.d(TAG, "onMediaItemTransition(${mediaItem?.mediaId}, $reason)")
+        super.onMediaItemTransition(mediaItem, reason)
+        if (
+            reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
+            reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED
+        ) {
+            player.volume = playerInternalVolume * currentReplayGain
+        }
+        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && readyForPlayback && !paused) {
+            onPlaybackAdvancedToNextTrack()
+        }
+    }
+
+    override fun onPlaybackStateChanged(playbackState: Int) {
+        super.onPlaybackStateChanged(playbackState)
+        Log.d(
+            TAG,
+            "Playback state change $lastPlaybackState -> $playbackState",
+            player.playerError?.takeIf { playbackState == Player.STATE_IDLE }
+        )
+        when (playbackState) {
+            Player.STATE_BUFFERING, Player.STATE_READY ->
+                onPlaybackReady(playbackState == Player.STATE_BUFFERING)
+
+            Player.STATE_ENDED -> onPlaybackEnded(true)
+
+            Player.STATE_IDLE -> {
+                if (player.playerError != null) {
+                    onPlaybackError()
+                } else if (lastPlaybackState != Player.STATE_ENDED) {
+                    onPlaybackEnded(false)
+                }
+            }
+        }
+        updatePlayerVolume(false)
+        lastPlaybackState = playbackState
+    }
+
+    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        super.onPlayWhenReadyChanged(playWhenReady, reason)
+        if (readyForPlayback) {
+            onPauseStateChanged(!playWhenReady)
+        }
+        updatePlayerVolume(false)
+    }
+
+    override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+        super.onMediaMetadataChanged(mediaMetadata)
+        mediaMetadata.title?.let { onMetadataReceived(it, mediaMetadata.artworkUri) }
+    }
+
+    /** LMS volume (0..1) and the track's replay gain are applied to the player, not the phone. */
+    @Suppress("UNUSED_PARAMETER")
+    private fun updatePlayerVolume(isSetVolume: Boolean) {
+        val volume = lastSetVolume ?: return
+        playerInternalVolume = volume
+        player.volume = volume * currentReplayGain
+    }
+
+    @OptIn(UnstableApi::class)
+    inner class AudioSinkOverridingFactory(context: Context) : DefaultRenderersFactory(context) {
+        override fun buildAudioSink(
+            context: Context,
+            enableFloatOutput: Boolean,
+            enableAudioOutputPlaybackParams: Boolean
+        ) = DefaultAudioSink.Builder(context)
+            .setEnableFloatOutput(enableFloatOutput)
+            .setAudioOutputProvider(audioOutputProvider)
+            .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
+            .setAudioProcessorChain(SkippingProcessorChain(audioProcessor))
+            .build()
+    }
+
+    @UnstableApi
+    class SkippingProcessorChain(private val processor: LocalPlayerAudioProcessor) :
+        AudioProcessorChain {
+        private val processors = arrayOf(processor)
+
+        override fun getAudioProcessors() = processors
+
+        override fun applyPlaybackParameters(playbackParameters: PlaybackParameters) =
+            playbackParameters
+
+        override fun applySkipSilenceEnabled(skipSilenceEnabled: Boolean) = skipSilenceEnabled
+
+        override fun getMediaDuration(playoutDuration: Long) = playoutDuration
+
+        override fun getSkippedOutputFrameCount() = processor.skippedFrames
+    }
+
+    @UnstableApi
+    class NetworkTransferListener : TransferListener {
+        var totalBytesTransferred = 0L
+
+        override fun onTransferInitializing(
+            source: DataSource,
+            dataSpec: DataSpec,
+            isNetwork: Boolean
+        ) {
+        }
+
+        override fun onTransferStart(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {
+        }
+
+        override fun onBytesTransferred(
+            source: DataSource,
+            dataSpec: DataSpec,
+            isNetwork: Boolean,
+            bytesTransferred: Int
+        ) {
+            if (isNetwork) {
+                totalBytesTransferred += bytesTransferred
+            }
+        }
+
+        override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {
+        }
+    }
+
+    companion object {
+        private const val TAG = "LocalPlayer"
+    }
+}

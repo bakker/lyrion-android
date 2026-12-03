@@ -1,0 +1,325 @@
+/*
+ * This file is part of Lyrion-android, a native Android client and player for Lyrion Music Server.
+ *
+ * Ported from Squeeze Client's SlimprotoSocket (de.maniac103.squeezeclient.service.localplayer),
+ * Copyright (c) 2025 Danny Baumann, GPL-3.0-or-later. Changes: pure JVM (no Android Uri or
+ * logging), device identity and host passed in, packet encoding split out for unit tests.
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version. See the LICENSE file for details.
+ */
+
+package io.github.bakker.lyrion.core.slimproto
+
+import java.io.Closeable
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URI
+import java.nio.ByteBuffer
+import java.util.UUID
+import kotlin.time.Duration
+import kotlin.time.DurationUnit
+import kotlin.time.toDuration
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okio.buffer
+import okio.sink
+import okio.source
+
+/** Commands LMS sends to a player over SlimProto (TCP 3483). */
+sealed class CommandPacket {
+    data class AudioEnable(val spdifEnable: Boolean, val dacEnable: Boolean) : CommandPacket()
+    data class AudioGain(val digitalVolume: Boolean, val preamp: Int, val left: Float, val right: Float) : CommandPacket()
+    data object Continue : CommandPacket()
+
+    data class StreamStart(
+        val uri: String,
+        val method: String,
+        val headers: Map<String, String>,
+        val autoStart: Boolean,
+        val directStreaming: Boolean,
+        val mimeType: String?,
+        val replayGain: Float,
+    ) : CommandPacket()
+    data class StreamPause(val pauseInterval: Duration?) : CommandPacket()
+    data class StreamUnpause(val unpauseTimestamp: Duration) : CommandPacket()
+    data object StreamStop : CommandPacket()
+    data class StreamStatus(val timestamp: Int) : CommandPacket()
+    data object StreamFlush : CommandPacket()
+    data class StreamSkipAhead(val skipOverInterval: Duration) : CommandPacket()
+
+    data class TriggerGetSetting(val type: SettingType) : CommandPacket()
+    class SetSetting(val type: SettingType, val data: ByteArray) : CommandPacket() {
+        override fun toString() = "SetSetting(type=$type, ${data.size} bytes)"
+    }
+
+    data class Other(val type: String, val payloadLen: Int) : CommandPacket()
+}
+
+enum class SettingType(val id: Byte) { PlayerName(0) }
+
+/** STAT event codes a player reports back. */
+sealed class StatusType(val code: String) {
+    data object AudioFlushed : StatusType("STMf")
+    data object AudioUnderrun : StatusType("STMu")
+    data object BufferReady : StatusType("STMl")
+    data object Connecting : StatusType("STMc")
+    data object DecoderUnderrun : StatusType("STMd")
+    data object OutputUnderrun : StatusType("STMo")
+    data object StreamingFailed : StatusType("STMn")
+    data object StreamingPaused : StatusType("STMp")
+    data object StreamingResumed : StatusType("STMr")
+    data class Timer(val timestamp: Int) : StatusType("STMt")
+    data object TrackStarted : StatusType("STMs")
+}
+
+/** Snapshot of the player's state for a STAT packet. */
+data class PlayerReport(
+    val uptime: Duration,
+    val playbackReady: Boolean,
+    val playbackPosition: Duration,
+    val totalBytesTransferred: Long,
+    val bufferFullness: Int,
+    val bufferSize: Int,
+)
+
+/** Packet encoding and decoding, without any I/O. */
+object SlimProtoCodec {
+    /** A stable, locally administered MAC-style id derived from [deviceId]. */
+    fun playerMac(deviceId: UUID): ByteArray = ByteArray(6) { i ->
+        (deviceId.leastSignificantBits shr (i * 8)).toByte()
+    }.also {
+        // Locally administered, unicast: never collides with a real network card.
+        it[0] = ((it[0].toInt() or 0x02) and 0xFE).toByte()
+    }
+
+    fun playerId(deviceId: UUID): String = playerMac(deviceId).joinToString(":") { "%02x".format(it) }
+
+    /** Wraps [payload] in a client-to-server frame: 4-char opcode, 4-byte length, payload. */
+    fun frame(command: String, payload: ByteArray = ByteArray(0)): ByteArray {
+        require(command.length == 4)
+        return ByteBuffer.allocate(8 + payload.size).apply {
+            put(command.toByteArray(Charsets.US_ASCII))
+            putInt(payload.size)
+            put(payload)
+        }.array()
+    }
+
+    fun hello(deviceId: UUID, reconnect: Boolean, capabilities: List<String>): ByteArray {
+        val caps = capabilities.joinToString(",").toByteArray(Charsets.US_ASCII)
+        val payload = ByteBuffer.allocate(36 + caps.size).apply {
+            put(12) // device id: squeezeplay-style software player
+            put(1) // firmware revision
+            put(playerMac(deviceId))
+            putLong(deviceId.mostSignificantBits)
+            putLong(deviceId.leastSignificantBits)
+            putShort(if (reconnect) 0x4000 else 0) // WLAN channel list; 0x4000 = reconnect
+            putLong(0) // bytes received
+            putShort(0) // language
+            put(caps)
+        }.array()
+        return frame("HELO", payload)
+    }
+
+    fun status(type: StatusType, report: PlayerReport): ByteArray {
+        val payload = ByteBuffer.allocate(53).apply {
+            put(type.code.toByteArray(Charsets.US_ASCII))
+            put(0) // CR/LF received
+            put('m'.code.toByte()) // MAS initialized
+            put(0) // MAS mode
+            putInt(report.bufferSize)
+            putInt(report.bufferFullness)
+            putLong(report.totalBytesTransferred)
+            putShort(101) // signal strength: wired
+            putInt(report.uptime.inWholeMilliseconds.toInt()) // jiffies
+            putInt(1) // output buffer size
+            putInt(if (report.playbackReady) 1 else 0) // output buffer fullness
+            putInt(report.playbackPosition.inWholeSeconds.toInt())
+            putShort(0) // voltage
+            putInt(report.playbackPosition.inWholeMilliseconds.toInt())
+            putInt(if (type is StatusType.Timer) type.timestamp else 0) // server timestamp echo
+            putShort(0) // error code for STMn
+        }.array()
+        return frame("STAT", payload)
+    }
+
+    fun setting(type: SettingType, data: ByteArray): ByteArray = frame("SETD", byteArrayOf(type.id) + data)
+
+    fun metadata(title: CharSequence, artworkUri: String?): ByteArray {
+        val lines = listOfNotNull("StreamTitle='$title'", artworkUri?.let { "StreamUrl='$it'" })
+        return frame("META", lines.joinToString("\r\n").toByteArray(Charsets.US_ASCII))
+    }
+
+    fun responseHeaders(statusLine: String, headers: List<Pair<String, String>>): ByteArray {
+        val text = statusLine + "\n" + headers.joinToString("\n") { (k, v) -> "$k: $v" }
+        return frame("RESP", text.toByteArray(Charsets.US_ASCII))
+    }
+
+    fun disconnect(): ByteArray = frame("DSCO", byteArrayOf(0))
+    fun bye(): ByteArray = frame("BYE!")
+
+    /**
+     * Parses one server-to-client packet body (opcode + payload, without the 2-byte length).
+     * [serverHost] fills in the stream host when LMS sends 0.0.0.0 ("same server").
+     */
+    fun parse(packet: ByteArray, serverHost: String): CommandPacket {
+        val buffer = ByteBuffer.wrap(packet)
+        val command = buffer.readString(4)
+        return when (command) {
+            "aude" -> {
+                require(buffer.remaining() == 2)
+                CommandPacket.AudioEnable(buffer.get() != 0.toByte(), buffer.get() != 0.toByte())
+            }
+            "audg" -> parseAudioGain(buffer)
+            "cont" -> CommandPacket.Continue
+            "setd" -> parseSetting(buffer)
+            "strm" -> parseStream(buffer, serverHost)
+            else -> CommandPacket.Other(command, buffer.remaining())
+        }
+    }
+
+    private fun parseAudioGain(buffer: ByteBuffer): CommandPacket.AudioGain {
+        require(buffer.remaining() == 18 || buffer.remaining() == 22) { "Unexpected audg length ${buffer.remaining()}" }
+        val oldLeft = buffer.getInt().toFloat() / 128F
+        val oldRight = buffer.getInt().toFloat() / 128F
+        val dvc = buffer.get() != 0.toByte()
+        val preamp = buffer.get().toInt() and 0xFF
+        // The new-style 16.16 gains that follow are logarithmic; the old linear 0..128 values suit us.
+        return CommandPacket.AudioGain(dvc, preamp, oldLeft, oldRight)
+    }
+
+    private fun parseSetting(buffer: ByteBuffer): CommandPacket {
+        require(buffer.hasRemaining())
+        val id = buffer.get()
+        val setting = SettingType.entries.firstOrNull { it.id == id }
+        return when {
+            setting == null -> CommandPacket.Other("setd", buffer.remaining())
+            buffer.hasRemaining() -> CommandPacket.SetSetting(setting, buffer.readArray(buffer.remaining()))
+            else -> CommandPacket.TriggerGetSetting(setting)
+        }
+    }
+
+    private fun parseStream(buffer: ByteBuffer, serverHost: String): CommandPacket {
+        require(buffer.remaining() >= 24) { "Short strm packet" }
+        val commandByte = buffer.get().toInt().toChar()
+        val (autoStart, directStreaming) = when (val t = buffer.get().toInt().toChar()) {
+            '0' -> false to false
+            '1' -> true to false
+            '2' -> false to true
+            '3' -> true to true
+            else -> throw IllegalArgumentException("Unexpected strm autostart $t")
+        }
+        val mimeType = when (val t = buffer.get().toInt().toChar()) {
+            'm' -> "audio/mpeg"
+            'f' -> "audio/flac"
+            'o' -> "audio/ogg"
+            'a' -> "audio/mp4a-latm"
+            '?' -> null
+            else -> if (commandByte == 's') throw IllegalArgumentException("Unexpected strm format $t") else null
+        }
+        buffer.skip(4) // PCM sample size, rate, channels, endianness
+        buffer.skip(4) // threshold, spdif, transition period, transition type
+        val flags = buffer.get().toInt()
+        buffer.skip(2) // output threshold, reserved
+        val replayGainOrValue = buffer.getInt()
+        val port = (buffer.getShort().toInt() and 0xFFFF).let { if (it != 0) it else 9000 }
+        val hostInt = buffer.getInt()
+        val host = if (hostInt == 0) {
+            serverHost
+        } else {
+            listOf(24, 16, 8, 0).joinToString(".") { ((hostInt ushr it) and 0xFF).toString() }
+        }
+        return when (commandByte) {
+            's' -> {
+                val lines = buffer.readString(buffer.remaining())
+                    .split("\r\n", "\n")
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                require(lines.isNotEmpty()) { "strm without HTTP request" }
+                val requestParts = lines[0].split(' ')
+                require(requestParts.size == 3) { "Unexpected HTTP request ${lines[0]}" }
+                val headers = lines.drop(1).associate {
+                    val parts = it.split(':', limit = 2)
+                    parts[0].trim() to parts.getOrElse(1) { "" }.trim()
+                }
+                val target = requestParts[1]
+                val uri = if (target.startsWith("/")) {
+                    absoluteUri(target, headers["Host"] ?: host, port, useSsl = (flags and 0x20) != 0)
+                } else {
+                    target
+                }
+                CommandPacket.StreamStart(
+                    uri = uri,
+                    method = requestParts[0],
+                    headers = headers,
+                    autoStart = autoStart,
+                    directStreaming = directStreaming,
+                    mimeType = mimeType,
+                    replayGain = replayGainOrValue.takeIf { it != 0 }?.let { it.toFloat() / 65536F } ?: 1F,
+                )
+            }
+            'p' -> CommandPacket.StreamPause(replayGainOrValue.takeIf { it > 0 }?.toDuration(DurationUnit.MILLISECONDS))
+            'u' -> CommandPacket.StreamUnpause(replayGainOrValue.toDuration(DurationUnit.MILLISECONDS))
+            'q' -> CommandPacket.StreamStop
+            't' -> CommandPacket.StreamStatus(replayGainOrValue)
+            'f' -> CommandPacket.StreamFlush
+            'a' -> CommandPacket.StreamSkipAhead(replayGainOrValue.toDuration(DurationUnit.MILLISECONDS))
+            else -> throw IllegalArgumentException("Unexpected strm command $commandByte")
+        }
+    }
+
+    /** Builds "http(s)://host:port/path" from the Host header (which may carry its own port). */
+    fun absoluteUri(path: String, hostLine: String, fallbackPort: Int, useSsl: Boolean): String {
+        val parsed = URI("dummy://${hostLine.trim()}")
+        val host = requireNotNull(parsed.host) { "Missing host in request" }
+        val port = parsed.port.takeIf { it > 0 } ?: fallbackPort
+        val hostPart = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
+        return "${if (useSsl) "https" else "http"}://$hostPart:$port$path"
+    }
+
+    private fun ByteBuffer.readArray(len: Int) = ByteArray(len).also { get(it) }
+    private fun ByteBuffer.readString(len: Int) = String(readArray(len), Charsets.ISO_8859_1)
+    private fun ByteBuffer.skip(count: Int) { position(position() + count) }
+}
+
+/** One SlimProto TCP connection. Server packets: 2-byte length, then opcode and payload. */
+class SlimProtoConnection private constructor(private val socket: Socket) : Closeable {
+    private val source = socket.source().buffer()
+    private val sink = socket.sink().buffer()
+
+    /** Reads the next packet body; fails when the socket times out or closes. */
+    suspend fun readPacket(): ByteArray = withContext(Dispatchers.IO) {
+        synchronized(source) {
+            val len = source.readShort().toInt() and 0xFFFF
+            source.readByteArray(len.toLong())
+        }
+    }
+
+    suspend fun write(frame: ByteArray) = withContext(Dispatchers.IO) {
+        synchronized(sink) {
+            sink.write(frame)
+            sink.flush()
+        }
+    }
+
+    override fun close() {
+        runCatching { sink.close() }
+        runCatching { source.close() }
+        runCatching { socket.close() }
+    }
+
+    companion object {
+        const val PORT = 3483
+
+        @Throws(IOException::class)
+        suspend fun open(host: String, port: Int = PORT): SlimProtoConnection = withContext(Dispatchers.IO) {
+            val socket = Socket()
+            // LMS sends something at least every 5 s; a slightly longer timeout detects a dead link.
+            socket.soTimeout = 6_000
+            socket.connect(InetSocketAddress(host, port), 3_000)
+            SlimProtoConnection(socket)
+        }
+    }
+}

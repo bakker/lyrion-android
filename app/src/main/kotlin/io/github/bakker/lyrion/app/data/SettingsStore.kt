@@ -54,6 +54,21 @@ class SettingsStore(context: Context) {
         get() = prefs.getString(KEY_LAST_PLAYER, null)
         set(value) = prefs.edit { putString(KEY_LAST_PLAYER, value) }
 
+    /** "Use this phone as a player": run the SlimProto local player. */
+    var localPlayerEnabled: Boolean
+        get() = prefs.getBoolean(KEY_LOCAL_PLAYER, false)
+        set(value) = prefs.edit { putBoolean(KEY_LOCAL_PLAYER, value) }
+
+    /** The local player's name as set in LMS; null means the default name. */
+    var localPlayerName: String?
+        get() = prefs.getString(KEY_LOCAL_PLAYER_NAME, null)
+        set(value) = prefs.edit { putString(KEY_LOCAL_PLAYER_NAME, value) }
+
+    /** Random id created once; the local player's MAC-style id is derived from it. */
+    val deviceId: java.util.UUID
+        get() = prefs.getString(KEY_DEVICE_ID, null)?.let { java.util.UUID.fromString(it) }
+            ?: java.util.UUID.randomUUID().also { id -> prefs.edit { putString(KEY_DEVICE_ID, id.toString()) } }
+
     private companion object {
         const val KEY_HOST = "server_host"
         const val KEY_PORT = "server_port"
@@ -63,5 +78,8 @@ class SettingsStore(context: Context) {
         const val KEY_PAUSE_ON_CALL = "pause_on_call"
         const val KEY_RESUME_AFTER_CALL = "resume_after_call"
         const val KEY_LAST_PLAYER = "last_player"
+        const val KEY_LOCAL_PLAYER = "local_player"
+        const val KEY_LOCAL_PLAYER_NAME = "local_player_name"
+        const val KEY_DEVICE_ID = "device_id"
     }
 }
