@@ -3,7 +3,18 @@ package io.github.bakker.lyrion.core
 import io.github.bakker.lyrion.core.model.ServerConfig
 import io.github.bakker.lyrion.core.rpc.LmsClient
 import io.github.bakker.lyrion.core.rpc.LmsException
+import java.util.concurrent.Executors
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import java.io.FilterInputStream
+import java.io.InputStream
+import java.net.InetAddress
+import java.net.Socket
+import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
+import okhttp3.OkHttpClient
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -60,6 +71,55 @@ class LmsClientTest {
         val params = body["params"]!!.jsonArray
         assertEquals("", params[0].jsonPrimitive.content)
         assertEquals(listOf("serverstatus", "0", "999"), params[1].jsonArray.map { it.jsonPrimitive.content })
+    }
+
+    /** Regression test for issue #8: reading a large answer crashed with NetworkOnMainThreadException. */
+    @Test
+    fun readsResponseBodyOffTheCallerThread() = runBlocking {
+        // Record every thread that reads from the network socket.
+        val readerThreads = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+        val recordingFactory = object : SocketFactory() {
+            private val base = SocketFactory.getDefault()
+            private fun wrap(socket: Socket): Socket = object : Socket() {
+                override fun connect(endpoint: java.net.SocketAddress, timeout: Int) = socket.connect(endpoint, timeout)
+                override fun getInputStream(): InputStream = object : FilterInputStream(socket.getInputStream()) {
+                    override fun read(b: ByteArray, off: Int, len: Int): Int {
+                        readerThreads += Thread.currentThread().name
+                        return super.read(b, off, len)
+                    }
+                }
+                override fun getOutputStream() = socket.getOutputStream()
+                override fun close() = socket.close()
+                override fun isConnected() = socket.isConnected
+                override fun isClosed() = socket.isClosed
+                override fun setSoTimeout(timeout: Int) { socket.soTimeout = timeout }
+                override fun getSoTimeout() = socket.soTimeout
+                override fun getInetAddress() = socket.inetAddress
+                override fun getPort() = socket.port
+                override fun getLocalPort() = socket.localPort
+                override fun shutdownInput() = socket.shutdownInput()
+                override fun shutdownOutput() = socket.shutdownOutput()
+                override fun isInputShutdown() = socket.isInputShutdown
+                override fun isOutputShutdown() = socket.isOutputShutdown
+            }
+            override fun createSocket(): Socket = wrap(base.createSocket())
+            override fun createSocket(host: String, port: Int) = throw UnsupportedOperationException()
+            override fun createSocket(host: String, port: Int, local: InetAddress, localPort: Int) = throw UnsupportedOperationException()
+            override fun createSocket(host: InetAddress, port: Int) = throw UnsupportedOperationException()
+            override fun createSocket(host: InetAddress, port: Int, local: InetAddress, localPort: Int) = throw UnsupportedOperationException()
+        }
+        val http = OkHttpClient.Builder().socketFactory(recordingFactory).build()
+        val big = (1..5000).joinToString(",") { "{\"playlist index\":$it,\"title\":\"Track $it\"}" }
+        // Throttle so the body is still arriving after the headers, as on a real network.
+        server.enqueue(
+            MockResponse().setBody("{\"result\":{\"playlist_loop\":[$big]}}").throttleBody(8192, 20, TimeUnit.MILLISECONDS),
+        )
+        val caller = Executors.newSingleThreadExecutor { r -> Thread(r, "caller-thread") }.asCoroutineDispatcher()
+        caller.use {
+            withContext(it) { LmsClient(ServerConfig(server.hostName, server.port), http).request("p", "status", 0, 5000) }
+        }
+        assertTrue("socket reads happened on: $readerThreads", readerThreads.isNotEmpty())
+        assertFalse("socket was read on the caller thread: $readerThreads", readerThreads.any { it.startsWith("caller-thread") })
     }
 
     @Test

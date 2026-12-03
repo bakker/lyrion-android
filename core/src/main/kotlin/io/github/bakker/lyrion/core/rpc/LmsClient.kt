@@ -14,7 +14,9 @@ import io.github.bakker.lyrion.core.model.ServerStatus
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -51,7 +53,7 @@ class LmsClient(
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
-    private var nextId = 1
+    private val nextId = java.util.concurrent.atomic.AtomicInteger(1)
 
     /**
      * Sends one command. [playerId] is the player's MAC-style id, or null/empty for server commands.
@@ -59,7 +61,7 @@ class LmsClient(
      */
     suspend fun request(playerId: String?, vararg command: Any): JsonObject {
         val body = buildJsonObject {
-            put("id", nextId++)
+            put("id", nextId.getAndIncrement())
             put("method", "slim.request")
             put(
                 "params",
@@ -78,17 +80,22 @@ class LmsClient(
                 Credentials.basic(config.username, config.password.orEmpty()),
             )
         }
-        val text = http.newCall(requestBuilder.build()).await().use { response ->
-            if (response.code == 401) throw LmsException("Server requires a username and password", 401)
-            if (!response.isSuccessful) throw LmsException("HTTP ${response.code}", response.code)
-            response.body.string()
+        val call = http.newCall(requestBuilder.build())
+        // The headers arrive asynchronously, but reading the body blocks, so it must never run on
+        // the caller's thread (on Android that is often the main thread: NetworkOnMainThreadException).
+        return withContext(Dispatchers.IO) {
+            val text = call.await().use { response ->
+                if (response.code == 401) throw LmsException("Server requires a username and password", 401)
+                if (!response.isSuccessful) throw LmsException("HTTP ${response.code}", response.code)
+                response.body.string()
+            }
+            val root = try {
+                Json.parseToJsonElement(text).jsonObject
+            } catch (e: Exception) {
+                throw LmsException("Server sent an invalid answer", cause = e)
+            }
+            root["result"] as? JsonObject ?: JsonObject(emptyMap())
         }
-        val root = try {
-            Json.parseToJsonElement(text).jsonObject
-        } catch (e: Exception) {
-            throw LmsException("Server sent an invalid answer", cause = e)
-        }
-        return root["result"] as? JsonObject ?: JsonObject(emptyMap())
     }
 
     /** Server version, library totals and all known players. */
