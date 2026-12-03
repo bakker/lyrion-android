@@ -477,8 +477,11 @@ class LocalPlaybackService : Service() {
         private const val TAG = "LocalPlayer"
         private const val CHANNEL_ID = "local_player"
         private const val NOTIFICATION_ID = 3483
+        // Formats in order of preference: LMS transcodes to the first one it can, and its Audio
+        // settings page hides "No Limit" for bitrate limiting when the first format is mp3
+        // (Slim::Web::Settings::Player::Audio), so FLAC goes first.
         private val CAPABILITIES = listOf(
-            "mp3", "aac", "ogg", "flc",
+            "flc", "aac", "ogg", "mp3",
             "Model=lyrionandroid",
             "ModelName=Lyrion Android",
             "AccuratePlayPoints=1",
