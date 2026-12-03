@@ -11,6 +11,7 @@ package io.github.bakker.lyrion.app
 import android.app.Application
 import android.util.Log
 import io.github.bakker.lyrion.app.data.SettingsStore
+import io.github.bakker.lyrion.app.playback.PlaybackHub
 import io.github.bakker.lyrion.core.diagnostics.CrashStore
 import io.github.bakker.lyrion.core.diagnostics.LogBuffer
 
@@ -39,6 +40,7 @@ class LyrionApp : Application() {
         private set
     lateinit var crashStore: CrashStore
         private set
+    val playback = PlaybackHub()
 
     override fun onCreate() {
         super.onCreate()

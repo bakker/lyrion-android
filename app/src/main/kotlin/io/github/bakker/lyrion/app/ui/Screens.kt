@@ -230,6 +230,7 @@ fun PlayersScreen(state: UiState, vm: MainViewModel) {
                     TextButton(onClick = vm::refresh, enabled = !state.connecting) { Text("Refresh") }
                     TextButton(onClick = vm::changeServer) { Text("Server") }
                     TextButton(onClick = { vm.openBugReport() }) { Text("Bug") }
+                    TextButton(onClick = vm::openSettings) { Text("Settings") }
                 },
             )
         },
@@ -372,6 +373,59 @@ fun BugReportScreen(state: UiState, vm: MainViewModel) {
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.align(Alignment.CenterHorizontally),
             )
+        }
+    }
+}
+
+@Composable
+fun SettingsScreen(
+    state: UiState,
+    vm: MainViewModel,
+    changePauseOnCall: (Boolean) -> Unit,
+    openAppSettings: () -> Unit,
+) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Settings") },
+                navigationIcon = { TextButton(onClick = vm::closeSettings) { Text("Back") } },
+            )
+        },
+    ) { padding ->
+        Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())) {
+            Text(
+                "Phone calls",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            ListItem(
+                headlineContent = { Text("Pause during calls") },
+                supportingContent = {
+                    Text("Pauses the player you last opened when a call rings or is answered. Needs the Phone permission.")
+                },
+                trailingContent = { Switch(checked = state.pauseOnCall, onCheckedChange = changePauseOnCall) },
+            )
+            ListItem(
+                headlineContent = { Text("Resume after the call") },
+                supportingContent = { Text("Only if the app paused it.") },
+                trailingContent = {
+                    Switch(
+                        checked = state.resumeAfterCall,
+                        onCheckedChange = vm::setResumeAfterCall,
+                        enabled = state.pauseOnCall,
+                    )
+                },
+            )
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            Text(
+                "Media controls for the player you last opened appear in the notification shade and on the lock " +
+                    "screen while it plays. If Android blocked a permission, you can change it in the app's settings.",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+            TextButton(onClick = openAppSettings, modifier = Modifier.padding(horizontal = 8.dp)) {
+                Text("Open app settings")
+            }
         }
     }
 }

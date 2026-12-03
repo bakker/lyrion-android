@@ -39,11 +39,29 @@ class SettingsStore(context: Context) {
             }
         }
 
+    /** Pause the chosen player while a phone call rings or is answered. Needs the Phone permission. */
+    var pauseOnCall: Boolean
+        get() = prefs.getBoolean(KEY_PAUSE_ON_CALL, false)
+        set(value) = prefs.edit { putBoolean(KEY_PAUSE_ON_CALL, value) }
+
+    /** Resume after the call, if the app paused it. */
+    var resumeAfterCall: Boolean
+        get() = prefs.getBoolean(KEY_RESUME_AFTER_CALL, true)
+        set(value) = prefs.edit { putBoolean(KEY_RESUME_AFTER_CALL, value) }
+
+    /** The player last opened, so notification controls work again after a restart. */
+    var lastPlayerId: String?
+        get() = prefs.getString(KEY_LAST_PLAYER, null)
+        set(value) = prefs.edit { putString(KEY_LAST_PLAYER, value) }
+
     private companion object {
         const val KEY_HOST = "server_host"
         const val KEY_PORT = "server_port"
         const val KEY_USER = "server_user"
         const val KEY_PASSWORD = "server_password"
         const val KEY_NAME = "server_name"
+        const val KEY_PAUSE_ON_CALL = "pause_on_call"
+        const val KEY_RESUME_AFTER_CALL = "resume_after_call"
+        const val KEY_LAST_PLAYER = "last_player"
     }
 }
