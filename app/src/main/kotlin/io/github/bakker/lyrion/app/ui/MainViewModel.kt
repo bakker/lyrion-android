@@ -36,6 +36,13 @@ import io.github.bakker.lyrion.core.rpc.PlayerControl
 import io.github.bakker.lyrion.core.rpc.BrowseCategory
 import io.github.bakker.lyrion.core.rpc.LibraryItem
 import io.github.bakker.lyrion.core.rpc.PlayerSettings
+import io.github.bakker.lyrion.core.rpc.SettingChoice
+import io.github.bakker.lyrion.core.rpc.dontStopTheMusic
+import io.github.bakker.lyrion.core.rpc.setDontStopTheMusic
+import io.github.bakker.lyrion.core.rpc.setRepeat
+import io.github.bakker.lyrion.core.rpc.setShuffle
+import io.github.bakker.lyrion.core.model.RepeatMode
+import io.github.bakker.lyrion.core.model.ShuffleMode
 import io.github.bakker.lyrion.core.rpc.playerSettings
 import io.github.bakker.lyrion.core.rpc.LibraryKind
 import io.github.bakker.lyrion.core.rpc.QueueAction
@@ -111,6 +118,8 @@ data class UiState(
     val pauseOnCall: Boolean = false,
     val resumeAfterCall: Boolean = true,
     val localPlayerEnabled: Boolean = false,
+    /** Don't Stop The Music on the selected player: providers and the selected one ("0" = off). */
+    val dstm: Pair<List<SettingChoice>, String>? = null,
     /** Settings of the selected player; null while loading. */
     val playerSettings: PlayerSettings? = null,
     /** Short result or error of the last settings change. */
@@ -118,6 +127,13 @@ data class UiState(
     /** LMS's own settings pages shown in the app, and the screen to return to. */
     val webSettings: WebSettingsPage? = null,
 )
+
+enum class RepeatState(val label: String) {
+    Off("Repeat: off"),
+    Track("Repeat: track"),
+    Queue("Repeat: queue"),
+    DontStopTheMusic("Don't Stop The Music"),
+}
 
 data class WebSettingsPage(val url: String, val title: String, val returnTo: Screen)
 
@@ -269,9 +285,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openPlayer(playerId: String) {
         _state.update {
-            it.copy(screen = Screen.NowPlaying, selectedPlayerId = playerId, playerStatus = null, artworkUrl = null, queue = null)
+            it.copy(screen = Screen.NowPlaying, selectedPlayerId = playerId, playerStatus = null, artworkUrl = null, queue = null, dstm = null)
         }
         startPolling(playerId)
+        viewModelScope.launch { loadDstm(playerId) }
         app.settings.lastPlayerId = playerId
         state.value.server?.let { app.playback.target.value = PlaybackTarget(it, playerId) }
     }
@@ -396,6 +413,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 error = null,
             )
         }
+    }
+
+    // --- Shuffle and repeat, as lms-material cycles them ----------------------------------------
+
+    /** No shuffle → shuffle by track → shuffle by release → no shuffle. */
+    fun cycleShuffle() {
+        val current = state.value.playerStatus?.shuffle ?: return
+        val next = when (current) {
+            ShuffleMode.Off -> ShuffleMode.Tracks
+            ShuffleMode.Tracks -> ShuffleMode.Releases
+            ShuffleMode.Releases -> ShuffleMode.Off
+        }
+        command { setShuffle(it, next) }
+    }
+
+    /** What the Repeat button shows; Don't Stop The Music counts as a repeat mode. */
+    fun repeatState(s: UiState): RepeatState {
+        val provider = s.dstm?.second
+        return when {
+            provider != null && provider != "0" && provider.isNotEmpty() -> RepeatState.DontStopTheMusic
+            s.playerStatus?.repeat == RepeatMode.Queue -> RepeatState.Queue
+            s.playerStatus?.repeat == RepeatMode.Track -> RepeatState.Track
+            else -> RepeatState.Off
+        }
+    }
+
+    /** No repeat → repeat queue → Don't Stop The Music (when the plugin is on) → no repeat. */
+    fun cycleRepeat() {
+        val s = state.value
+        val id = s.selectedPlayerId ?: return
+        val dstm = s.dstm
+        when (repeatState(s)) {
+            RepeatState.Off -> command { setRepeat(it, RepeatMode.Queue) }
+            RepeatState.Queue, RepeatState.Track -> if (dstm != null) {
+                val provider = app.settings.lastDstmProvider(id)?.takeIf { p -> dstm.first.any { it.key == p } }
+                    ?: dstm.first.first { it.key != "0" }.key
+                command {
+                    setRepeat(it, RepeatMode.Off)
+                    setDontStopTheMusic(it, provider)
+                    loadDstm(it)
+                }
+            } else {
+                command { setRepeat(it, RepeatMode.Off) }
+            }
+            RepeatState.DontStopTheMusic -> {
+                dstm?.second?.let { app.settings.setLastDstmProvider(id, it) }
+                command {
+                    setDontStopTheMusic(it, "0")
+                    loadDstm(it)
+                }
+            }
+        }
+    }
+
+    private suspend fun loadDstm(playerId: String) {
+        val lms = client ?: return
+        val dstm = lms.dontStopTheMusic(playerId)
+        if (state.value.selectedPlayerId == playerId) _state.update { it.copy(dstm = dstm) }
     }
 
     /** Runs a player command, then refreshes the status right away so the UI reacts quickly. */

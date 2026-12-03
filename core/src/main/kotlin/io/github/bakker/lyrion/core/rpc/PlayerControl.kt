@@ -10,7 +10,9 @@ package io.github.bakker.lyrion.core.rpc
 
 import io.github.bakker.lyrion.core.model.PlayMode
 import io.github.bakker.lyrion.core.model.PlayerStatus
+import io.github.bakker.lyrion.core.model.RepeatMode
 import io.github.bakker.lyrion.core.model.ServerConfig
+import io.github.bakker.lyrion.core.model.ShuffleMode
 import io.github.bakker.lyrion.core.model.Track
 import kotlin.math.abs
 import kotlinx.coroutines.flow.map
@@ -36,6 +38,25 @@ suspend fun LmsClient.seek(playerId: String, seconds: Double) { request(playerId
 suspend fun LmsClient.setVolume(playerId: String, volume: Int) { request(playerId, "mixer", "volume", volume.coerceIn(0, 100)) }
 suspend fun LmsClient.setMuted(playerId: String, muted: Boolean) { request(playerId, "mixer", "muting", if (muted) 1 else 0) }
 suspend fun LmsClient.setPower(playerId: String, on: Boolean) { request(playerId, "power", if (on) 1 else 0) }
+
+suspend fun LmsClient.setShuffle(playerId: String, mode: ShuffleMode) {
+    request(playerId, "playlist", "shuffle", mode.code)
+}
+
+suspend fun LmsClient.setRepeat(playerId: String, mode: RepeatMode) {
+    request(playerId, "playlist", "repeat", mode.code)
+}
+
+/** Don't Stop The Music providers and the selected one ("0" = off); null when the plugin is off. */
+suspend fun LmsClient.dontStopTheMusic(playerId: String): Pair<List<SettingChoice>, String>? = try {
+    PlayerSettingsParser.parseDstm(request(playerId, "dontstopthemusicsetting")).takeIf { it.first.size > 1 }
+} catch (e: java.io.IOException) {
+    null
+}
+
+suspend fun LmsClient.setDontStopTheMusic(playerId: String, provider: String) {
+    request(playerId, "playerpref", PlayerSettingsKeys.DSTM_PROVIDER, provider)
+}
 
 /** Toggles between playing and paused; starts playback when stopped. */
 suspend fun LmsClient.playPause(playerId: String, current: PlayMode) = when (current) {
@@ -66,6 +87,10 @@ object PlayerControl {
             queueLength = r.num("playlist_tracks")?.toInt() ?: 0,
             currentTrack = track?.let(::parseTrack),
             volumeFixed = r.str("digital_volume_control") == "0",
+            shuffle = r.num("playlist shuffle")?.toInt()
+                .let { code -> ShuffleMode.entries.firstOrNull { it.code == code } } ?: ShuffleMode.Off,
+            repeat = r.num("playlist repeat")?.toInt()
+                .let { code -> RepeatMode.entries.firstOrNull { it.code == code } } ?: RepeatMode.Off,
         )
     }
 

@@ -43,4 +43,12 @@ data class PlayerStatus(
     val currentTrack: Track?,
     /** True when LMS does not let clients change this player's volume (fixed output). */
     val volumeFixed: Boolean,
+    val shuffle: ShuffleMode = ShuffleMode.Off,
+    val repeat: RepeatMode = RepeatMode.Off,
 )
+
+/** LMS "playlist shuffle": 0 off, 1 by track, 2 by release (album). */
+enum class ShuffleMode(val code: Int) { Off(0), Tracks(1), Releases(2) }
+
+/** LMS "playlist repeat": 0 off, 1 the current track, 2 the whole queue. */
+enum class RepeatMode(val code: Int) { Off(0), Track(1), Queue(2) }

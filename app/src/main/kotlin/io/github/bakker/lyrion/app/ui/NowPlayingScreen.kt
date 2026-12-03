@@ -53,6 +53,7 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import io.github.bakker.lyrion.core.model.PlayMode
 import io.github.bakker.lyrion.core.model.PlayerStatus
+import io.github.bakker.lyrion.core.model.ShuffleMode
 import android.os.SystemClock
 import androidx.compose.runtime.mutableLongStateOf
 import kotlinx.coroutines.delay
@@ -120,6 +121,18 @@ fun NowPlayingScreen(state: UiState, vm: MainViewModel) {
                         Text(if (status.mode == PlayMode.Play) "II" else "▶", fontSize = 20.sp)
                     }
                     OutlinedButton(onClick = vm::skipNext) { Text("Next", fontSize = 16.sp) }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(onClick = vm::cycleShuffle) {
+                        Text(
+                            when (status.shuffle) {
+                                ShuffleMode.Off -> "Shuffle: off"
+                                ShuffleMode.Tracks -> "Shuffle: tracks"
+                                ShuffleMode.Releases -> "Shuffle: releases"
+                            },
+                        )
+                    }
+                    OutlinedButton(onClick = vm::cycleRepeat) { Text(vm.repeatState(state).label) }
                 }
                 Volume(status.volume, status.isMuted, status.volumeFixed, onChange = vm::changeVolume, onMute = vm::toggleMute)
             }
