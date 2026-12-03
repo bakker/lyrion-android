@@ -20,17 +20,29 @@ import io.github.bakker.lyrion.core.diagnostics.BugReport
 import io.github.bakker.lyrion.core.diagnostics.Redactor
 import io.github.bakker.lyrion.core.discovery.DiscoveredServer
 import io.github.bakker.lyrion.core.model.ServerConfig
+import io.github.bakker.lyrion.core.model.PlayerStatus
 import io.github.bakker.lyrion.core.model.ServerStatus
 import io.github.bakker.lyrion.core.rpc.LmsClient
 import io.github.bakker.lyrion.core.rpc.LmsException
+import io.github.bakker.lyrion.core.rpc.PlayerControl
+import io.github.bakker.lyrion.core.rpc.next
+import io.github.bakker.lyrion.core.rpc.playPause
+import io.github.bakker.lyrion.core.rpc.playerStatus
+import io.github.bakker.lyrion.core.rpc.previous
+import io.github.bakker.lyrion.core.rpc.seek
+import io.github.bakker.lyrion.core.rpc.setMuted
+import io.github.bakker.lyrion.core.rpc.setPower
+import io.github.bakker.lyrion.core.rpc.setVolume
 import java.io.IOException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class Screen { Setup, Players, BugReport }
+enum class Screen { Setup, Players, NowPlaying, BugReport }
 
 data class UiState(
     val screen: Screen = Screen.Setup,
@@ -44,12 +56,20 @@ data class UiState(
     val pendingCrash: String? = null,
     /** Crash text attached to the bug report being written, if the user chose to report it. */
     val reportCrash: String? = null,
+    /** Player shown on the now playing screen. */
+    val selectedPlayerId: String? = null,
+    val playerStatus: PlayerStatus? = null,
+    /** Artwork URL for the current track, already resized by the server. */
+    val artworkUrl: String? = null,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as LyrionApp
     private val _state = MutableStateFlow(UiState(pendingCrash = app.crashStore.pending()))
     val state: StateFlow<UiState> = _state.asStateFlow()
+
+    private var client: LmsClient? = null
+    private var pollJob: Job? = null
 
     init {
         val saved = app.settings.server
@@ -71,7 +91,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(connecting = true, error = null) }
         viewModelScope.launch {
             try {
-                val status = LmsClient(config).serverStatus()
+                val lms = LmsClient(config)
+                val status = lms.serverStatus()
+                client = lms
                 AppLog.i(TAG, "Connected: LMS ${status.version}, ${status.players.size} player(s)")
                 app.settings.server = config
                 _state.update {
@@ -103,6 +125,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun changeServer() {
+        stopPolling()
         _state.update { it.copy(screen = Screen.Setup, status = null) }
         if (state.value.discovered.isEmpty()) discover()
     }
@@ -119,7 +142,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closeBugReport() {
-        _state.update { it.copy(screen = if (it.status != null) Screen.Players else Screen.Setup) }
+        _state.update {
+            it.copy(
+                screen = when {
+                    it.selectedPlayerId != null && pollJob != null -> Screen.NowPlaying
+                    it.status != null -> Screen.Players
+                    else -> Screen.Setup
+                },
+            )
+        }
     }
 
     /** Builds the report the user reviews. Secrets (host, user, password) are redacted. */
@@ -143,6 +174,92 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun reportSent() {
         if (state.value.reportCrash != null) dismissCrash()
         _state.update { it.copy(reportCrash = null) }
+    }
+
+    // --- Now playing ---------------------------------------------------------------------
+
+    fun openPlayer(playerId: String) {
+        _state.update { it.copy(screen = Screen.NowPlaying, selectedPlayerId = playerId, playerStatus = null, artworkUrl = null) }
+        startPolling(playerId)
+    }
+
+    fun closePlayer() {
+        stopPolling()
+        _state.update { it.copy(screen = Screen.Players) }
+        refresh()
+    }
+
+    /** Polls the selected player once a second. Live Comet updates replace this in a later step. */
+    private fun startPolling(playerId: String) {
+        stopPolling()
+        pollJob = viewModelScope.launch {
+            while (true) {
+                fetchStatus(playerId)
+                delay(1000)
+            }
+        }
+    }
+
+    private fun stopPolling() {
+        pollJob?.cancel()
+        pollJob = null
+    }
+
+    private suspend fun fetchStatus(playerId: String) {
+        val lms = client ?: return
+        try {
+            val status = lms.playerStatus(playerId)
+            _state.update {
+                it.copy(playerStatus = status, artworkUrl = PlayerControl.artworkUrl(lms.config, status), error = null)
+            }
+        } catch (e: IOException) {
+            AppLog.w(TAG, "Status update failed", e)
+            _state.update { it.copy(error = "Lost connection to the server. Retrying…") }
+        }
+    }
+
+    /** Runs a player command, then refreshes the status right away so the UI reacts quickly. */
+    private fun command(block: suspend LmsClient.(String) -> Unit) {
+        val lms = client ?: return
+        val id = state.value.selectedPlayerId ?: return
+        viewModelScope.launch {
+            try {
+                lms.block(id)
+                fetchStatus(id)
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Player command failed", e)
+                _state.update { it.copy(error = "Command failed: ${e.message}") }
+            }
+        }
+    }
+
+    fun togglePlay() {
+        val mode = state.value.playerStatus?.mode ?: return
+        command { playPause(it, mode) }
+    }
+
+    fun skipNext() = command { next(it) }
+    fun skipPrevious() = command { previous(it) }
+    fun seekTo(seconds: Double) = command { seek(it, seconds) }
+    fun changeVolume(volume: Int) = command { setVolume(it, volume) }
+    fun toggleMute() {
+        val muted = state.value.playerStatus?.isMuted ?: return
+        command { setMuted(it, !muted) }
+    }
+    fun togglePower() {
+        val on = state.value.playerStatus?.isPoweredOn ?: return
+        command { setPower(it, !on) }
+    }
+
+    /** Basic-auth header for artwork requests when the server is password-protected. */
+    fun artworkAuthHeader(): String? {
+        val cfg = state.value.server ?: return null
+        val user = cfg.username
+        return if (user.isNullOrEmpty()) null else okhttp3.Credentials.basic(user, cfg.password.orEmpty())
+    }
+
+    override fun onCleared() {
+        stopPolling()
     }
 
     private companion object {

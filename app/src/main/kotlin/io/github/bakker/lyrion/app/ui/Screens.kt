@@ -242,14 +242,14 @@ fun PlayersScreen(state: UiState, vm: MainViewModel) {
                 if (status.players.isEmpty()) {
                     item { Text("No players are known to this server yet.", Modifier.padding(16.dp)) }
                 }
-                items(status.players, key = { it.id }) { PlayerRow(it) }
+                items(status.players, key = { it.id }) { player -> PlayerRow(player) { vm.openPlayer(player.id) } }
             }
         }
     }
 }
 
 @Composable
-private fun PlayerRow(player: Player) {
+private fun PlayerRow(player: Player, onClick: () -> Unit) {
     val stateText = when {
         !player.isConnected -> "Disconnected"
         !player.isPoweredOn -> "Off"
@@ -260,6 +260,7 @@ private fun PlayerRow(player: Player) {
         headlineContent = { Text(player.name) },
         supportingContent = { Text(player.modelName ?: player.model ?: "Unknown model") },
         trailingContent = { Text(stateText, style = MaterialTheme.typography.labelLarge) },
+        modifier = Modifier.clickable(enabled = player.isConnected, onClick = onClick),
     )
 }
 
