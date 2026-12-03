@@ -15,6 +15,7 @@ import io.github.bakker.lyrion.app.AppLog
 import io.github.bakker.lyrion.app.BuildConfig
 import io.github.bakker.lyrion.app.LyrionApp
 import io.github.bakker.lyrion.app.data.LocalNetworkPermission
+import io.github.bakker.lyrion.app.playback.PlaybackTarget
 import io.github.bakker.lyrion.app.data.AndroidDiscovery
 import io.github.bakker.lyrion.app.data.EnvironmentCollector
 import io.github.bakker.lyrion.core.diagnostics.BugReport
@@ -58,7 +59,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class Screen { Setup, Players, NowPlaying, Queue, Library, BugReport }
+enum class Screen { Setup, Players, NowPlaying, Queue, Library, BugReport, Settings }
 
 /** A page in the library browser; the browser keeps a stack of these for Back. */
 sealed interface LibraryView {
@@ -93,11 +94,19 @@ data class UiState(
     val searchResults: SearchResults? = null,
     /** Short confirmation such as "Added to queue", cleared on the next action. */
     val libraryMessage: String? = null,
+    val pauseOnCall: Boolean = false,
+    val resumeAfterCall: Boolean = true,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as LyrionApp
-    private val _state = MutableStateFlow(UiState(pendingCrash = app.crashStore.pending()))
+    private val _state = MutableStateFlow(
+        UiState(
+            pendingCrash = app.crashStore.pending(),
+            pauseOnCall = app.settings.pauseOnCall,
+            resumeAfterCall = app.settings.resumeAfterCall,
+        ),
+    )
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     private var client: LmsClient? = null
@@ -139,6 +148,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 client = lms
                 AppLog.i(TAG, "Connected: LMS ${status.version}, ${status.players.size} player(s)")
                 app.settings.server = config
+                // Notification controls follow the last opened player until another one is opened.
+                val last = app.settings.lastPlayerId
+                app.playback.target.value =
+                    if (last != null && status.players.any { p -> p.id == last }) PlaybackTarget(config, last) else null
                 _state.update {
                     it.copy(connecting = false, server = config, status = status, screen = Screen.Players)
                 }
@@ -169,6 +182,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun changeServer() {
         stopPolling()
+        app.playback.target.value = null
         _state.update { it.copy(screen = Screen.Setup, status = null) }
         if (state.value.discovered.isEmpty()) discover()
     }
@@ -226,6 +240,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(screen = Screen.NowPlaying, selectedPlayerId = playerId, playerStatus = null, artworkUrl = null, queue = null)
         }
         startPolling(playerId)
+        app.settings.lastPlayerId = playerId
+        state.value.server?.let { app.playback.target.value = PlaybackTarget(it, playerId) }
+    }
+
+    // --- Settings ------------------------------------------------------------------------------
+
+    fun openSettings() {
+        _state.update { it.copy(screen = Screen.Settings) }
+    }
+
+    fun closeSettings() {
+        _state.update { it.copy(screen = if (it.status != null) Screen.Players else Screen.Setup) }
+    }
+
+    /** Call after the Phone permission is granted (or when switching off). */
+    fun setPauseOnCall(enabled: Boolean) {
+        app.settings.pauseOnCall = enabled
+        AppLog.i(TAG, "Pause during calls ${if (enabled) "on" else "off"}")
+        _state.update { it.copy(pauseOnCall = enabled) }
+    }
+
+    fun setResumeAfterCall(enabled: Boolean) {
+        app.settings.resumeAfterCall = enabled
+        _state.update { it.copy(resumeAfterCall = enabled) }
     }
 
     fun closePlayer() {

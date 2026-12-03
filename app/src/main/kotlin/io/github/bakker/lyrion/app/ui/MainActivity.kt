@@ -8,6 +8,8 @@
 
 package io.github.bakker.lyrion.app.ui
 
+import android.Manifest
+import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -20,7 +22,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
+import io.github.bakker.lyrion.app.LyrionApp
 import io.github.bakker.lyrion.app.data.LocalNetworkPermission
+import io.github.bakker.lyrion.app.playback.CallMonitor
+import io.github.bakker.lyrion.app.playback.PlaybackService
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
@@ -32,6 +40,37 @@ class MainActivity : ComponentActivity() {
         }
 
     private fun requestLocalNetwork() = localNetworkRequest.launch(LocalNetworkPermission.NAME)
+
+    // "Phone" permission, asked for only when the user switches on pausing during calls.
+    private val phoneRequest =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            viewModel.setPauseOnCall(granted)
+        }
+
+    private fun changePauseOnCall(enabled: Boolean) {
+        if (enabled && !CallMonitor.hasPermission(this)) {
+            phoneRequest.launch(Manifest.permission.READ_PHONE_STATE)
+        } else {
+            viewModel.setPauseOnCall(enabled)
+        }
+    }
+
+    /** Binding to the playback service while visible starts it and its media session. */
+    private var controller: ListenableFuture<MediaController>? = null
+
+    override fun onStart() {
+        super.onStart()
+        (application as LyrionApp).playback.appVisible.value = true
+        controller = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java)))
+            .buildAsync()
+    }
+
+    override fun onStop() {
+        (application as LyrionApp).playback.appVisible.value = false
+        controller?.let { MediaController.releaseFuture(it) }
+        controller = null
+        super.onStop()
+    }
 
     private fun openAppSettings() {
         startActivity(
@@ -57,6 +96,7 @@ class MainActivity : ComponentActivity() {
                 BackHandler(enabled = state.screen == Screen.NowPlaying) { viewModel.closePlayer() }
                 BackHandler(enabled = state.screen == Screen.Queue) { viewModel.closeQueue() }
                 BackHandler(enabled = state.screen == Screen.Library) { viewModel.libraryBack() }
+                BackHandler(enabled = state.screen == Screen.Settings) { viewModel.closeSettings() }
                 when (state.screen) {
                     Screen.Setup -> SetupScreen(state, viewModel, ::requestLocalNetwork, ::openAppSettings)
                     Screen.Players -> PlayersScreen(state, viewModel)
@@ -64,6 +104,7 @@ class MainActivity : ComponentActivity() {
                     Screen.Queue -> QueueScreen(state, viewModel)
                     Screen.Library -> LibraryScreen(state, viewModel)
                     Screen.BugReport -> BugReportScreen(state, viewModel)
+                    Screen.Settings -> SettingsScreen(state, viewModel, ::changePauseOnCall, ::openAppSettings)
                 }
             }
         }
