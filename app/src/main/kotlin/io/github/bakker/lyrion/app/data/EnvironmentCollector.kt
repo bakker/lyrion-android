@@ -29,7 +29,16 @@ object EnvironmentCollector {
         serverVersion = status?.version,
         playerModels = status?.players.orEmpty().mapNotNull { it.modelName ?: it.model }.distinct(),
         connection = connectionType(context),
+        build = buildIdentity(),
     )
+
+    /** CI run and a link to the exact commit, so a report can be traced to its build. */
+    private fun buildIdentity(): String? {
+        val commit = BuildConfig.GIT_COMMIT
+        if (commit.isEmpty()) return "local build"
+        val run = BuildConfig.CI_RUN_NUMBER.takeIf { it.isNotEmpty() }?.let { "CI run #$it, " }.orEmpty()
+        return "${run}commit [${commit.take(7)}](https://github.com/${BuildConfig.ISSUE_REPO}/commit/$commit)"
+    }
 
     private fun connectionType(context: Context): String? {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return null

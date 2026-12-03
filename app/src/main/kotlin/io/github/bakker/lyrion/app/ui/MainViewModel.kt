@@ -14,6 +14,7 @@ import androidx.lifecycle.viewModelScope
 import io.github.bakker.lyrion.app.AppLog
 import io.github.bakker.lyrion.app.BuildConfig
 import io.github.bakker.lyrion.app.LyrionApp
+import io.github.bakker.lyrion.app.data.LocalNetworkPermission
 import io.github.bakker.lyrion.app.data.AndroidDiscovery
 import io.github.bakker.lyrion.app.data.EnvironmentCollector
 import io.github.bakker.lyrion.core.diagnostics.BugReport
@@ -71,6 +72,7 @@ sealed interface LibraryView {
 data class UiState(
     val screen: Screen = Screen.Setup,
     val discovering: Boolean = false,
+    val needsLocalNetwork: Boolean = false,
     val discovered: List<DiscoveredServer> = emptyList(),
     val connecting: Boolean = false,
     val server: ServerConfig? = null,
@@ -107,7 +109,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun discover() {
-        _state.update { it.copy(discovering = true, error = null) }
+        if (LocalNetworkPermission.isMissing(app)) {
+            AppLog.i(TAG, "Local network permission not granted; not searching")
+            _state.update { it.copy(discovering = false, needsLocalNetwork = true) }
+            return
+        }
+        _state.update { it.copy(discovering = true, needsLocalNetwork = false, error = null) }
         viewModelScope.launch {
             val servers = runCatching { AndroidDiscovery(app).discover() }
                 .onFailure { AppLog.w(TAG, "Discovery failed", it) }
@@ -115,6 +122,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             AppLog.i(TAG, "Discovery found ${servers.size} server(s)")
             _state.update { it.copy(discovering = false, discovered = servers) }
         }
+    }
+
+    fun localNetworkPermissionResult(granted: Boolean) {
+        AppLog.i(TAG, "Local network permission ${if (granted) "granted" else "denied"}")
+        _state.update { it.copy(needsLocalNetwork = !granted) }
+        if (granted && state.value.screen == Screen.Setup) discover()
     }
 
     fun connect(config: ServerConfig) {
