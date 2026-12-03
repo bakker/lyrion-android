@@ -8,6 +8,12 @@
 
 package io.github.bakker.lyrion.app.ui
 
+import android.os.SystemClock
+import io.github.bakker.lyrion.core.comet.CometClient
+import io.github.bakker.lyrion.core.comet.liveOrPoll
+import io.github.bakker.lyrion.core.rpc.playerStatusUpdates
+import io.github.bakker.lyrion.core.rpc.serverStatusUpdates
+import kotlinx.coroutines.flow.flow
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -86,6 +92,8 @@ data class UiState(
     /** Player shown on the now playing screen. */
     val selectedPlayerId: String? = null,
     val playerStatus: PlayerStatus? = null,
+    /** SystemClock.elapsedRealtime() when [playerStatus] arrived, to move the position on between updates. */
+    val statusAt: Long = 0,
     /** Artwork URL for the current track, already resized by the server. */
     val artworkUrl: String? = null,
     val queue: QueuePage? = null,
@@ -110,7 +118,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     private var client: LmsClient? = null
+    private var comet: CometClient? = null
     private var pollJob: Job? = null
+    private var serverJob: Job? = null
+    private var visible = true
 
     init {
         val saved = app.settings.server
@@ -146,6 +157,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val lms = LmsClient(config)
                 val status = lms.serverStatus()
                 client = lms
+                comet = CometClient(config)
                 AppLog.i(TAG, "Connected: LMS ${status.version}, ${status.players.size} player(s)")
                 app.settings.server = config
                 // Notification controls follow the last opened player until another one is opened.
@@ -155,6 +167,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update {
                     it.copy(connecting = false, server = config, status = status, screen = Screen.Players)
                 }
+                startServerUpdates()
             } catch (e: LmsException) {
                 AppLog.w(TAG, "Server refused request", e)
                 _state.update { it.copy(connecting = false, error = e.message, screen = Screen.Setup) }
@@ -183,6 +196,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun changeServer() {
         stopPolling()
         app.playback.target.value = null
+        serverJob?.cancel()
+        serverJob = null
         _state.update { it.copy(screen = Screen.Setup, status = null) }
         if (state.value.discovered.isEmpty()) discover()
     }
@@ -272,15 +287,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refresh()
     }
 
-    /** Polls the selected player once a second. Live Comet updates replace this in a later step. */
+    /** Follows the selected player with live (Comet) updates, polling once a second while they are down. */
     private fun startPolling(playerId: String) {
         stopPolling()
+        if (!visible) return
+        val cometClient = comet
         pollJob = viewModelScope.launch {
-            while (true) {
-                fetchStatus(playerId)
-                delay(1000)
-            }
+            liveOrPoll(
+                live = { cometClient?.playerStatusUpdates(playerId) ?: flow<PlayerStatus> { throw IOException("Not connected") } },
+                poll = { fetchStatusOrNull(playerId) },
+                onLiveDown = { e -> AppLog.w(TAG, "Live updates unavailable, polling: ${e?.message ?: "stream ended"}") },
+                onLiveUp = { AppLog.i(TAG, "Live player updates on") },
+            ).collect { applyStatus(it) }
         }
+    }
+
+    /** Keeps the player list (power, playing) current while connected and visible. */
+    private fun startServerUpdates() {
+        serverJob?.cancel()
+        serverJob = null
+        val cometClient = comet ?: return
+        val lms = client ?: return
+        if (!visible) return
+        serverJob = viewModelScope.launch {
+            liveOrPoll(
+                live = { cometClient.serverStatusUpdates() },
+                poll = { runCatching { lms.serverStatus() }.getOrNull() },
+                pollMillis = 5_000,
+                onLiveDown = { e -> AppLog.w(TAG, "Live server updates unavailable: ${e?.message ?: "stream ended"}") },
+            ).collect { status -> _state.update { it.copy(status = status) } }
+        }
+    }
+
+    /** Live connections run only while the app is on screen; the playback service covers the rest. */
+    fun onVisibilityChanged(isVisible: Boolean) {
+        if (visible == isVisible) return
+        visible = isVisible
+        if (!isVisible) {
+            serverJob?.cancel()
+            serverJob = null
+            pollJob?.cancel()
+            pollJob = null
+            return
+        }
+        if (state.value.status != null) startServerUpdates()
+        val id = state.value.selectedPlayerId
+        if (id != null && state.value.screen in setOf(Screen.NowPlaying, Screen.Queue)) startPolling(id)
     }
 
     private fun stopPolling() {
@@ -289,21 +341,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun fetchStatus(playerId: String) {
-        val lms = client ?: return
-        try {
-            val status = lms.playerStatus(playerId)
-            val old = state.value.playerStatus
-            if (state.value.screen == Screen.Queue &&
-                (old?.queueIndex != status.queueIndex || old?.queueLength != status.queueLength)
-            ) {
-                loadQueue()
-            }
-            _state.update {
-                it.copy(playerStatus = status, artworkUrl = PlayerControl.artworkUrl(lms.config, status), error = null)
-            }
+        fetchStatusOrNull(playerId)?.let { applyStatus(it) }
+    }
+
+    private suspend fun fetchStatusOrNull(playerId: String): PlayerStatus? {
+        val lms = client ?: return null
+        return try {
+            lms.playerStatus(playerId)
         } catch (e: IOException) {
             AppLog.w(TAG, "Status update failed", e)
             _state.update { it.copy(error = "Lost connection to the server. Retrying…") }
+            null
+        }
+    }
+
+    private suspend fun applyStatus(status: PlayerStatus) {
+        val lms = client ?: return
+        if (status.playerId != state.value.selectedPlayerId) return
+        val old = state.value.playerStatus
+        if (state.value.screen == Screen.Queue &&
+            (old?.queueIndex != status.queueIndex || old?.queueLength != status.queueLength)
+        ) {
+            loadQueue()
+        }
+        _state.update {
+            it.copy(
+                playerStatus = status,
+                statusAt = SystemClock.elapsedRealtime(),
+                artworkUrl = PlayerControl.artworkUrl(lms.config, status),
+                error = null,
+            )
         }
     }
 
@@ -467,6 +534,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         stopPolling()
+        serverJob?.cancel()
     }
 
     private companion object {

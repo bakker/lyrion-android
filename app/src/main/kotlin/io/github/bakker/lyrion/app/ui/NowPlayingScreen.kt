@@ -52,6 +52,10 @@ import coil3.network.httpHeaders
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import io.github.bakker.lyrion.core.model.PlayMode
+import io.github.bakker.lyrion.core.model.PlayerStatus
+import android.os.SystemClock
+import androidx.compose.runtime.mutableLongStateOf
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 @Composable
@@ -104,7 +108,8 @@ fun NowPlayingScreen(state: UiState, vm: MainViewModel) {
             }
 
             if (status != null) {
-                Progress(status.position, status.duration ?: track?.duration, onSeek = vm::seekTo)
+                val duration = status.duration ?: track?.duration
+                Progress(livePosition(status, state.statusAt, duration), duration, onSeek = vm::seekTo)
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(24.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -202,4 +207,24 @@ private fun formatTime(seconds: Double): String {
     val m = (total % 3600) / 60
     val s = total % 60
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+}
+
+/**
+ * LMS pushes the position only when something changes, so while playing it is moved on locally
+ * from the time the last update arrived.
+ */
+@Composable
+private fun livePosition(status: PlayerStatus, statusAt: Long, duration: Double?): Double {
+    val playing = status.mode == PlayMode.Play
+    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(playing, statusAt) {
+        now = SystemClock.elapsedRealtime()
+        while (playing) {
+            delay(500)
+            now = SystemClock.elapsedRealtime()
+        }
+    }
+    if (!playing || statusAt == 0L) return status.position
+    val moved = status.position + (now - statusAt).coerceAtLeast(0) / 1000.0
+    return if (duration != null && duration > 0) moved.coerceAtMost(duration) else moved
 }

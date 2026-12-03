@@ -20,10 +20,13 @@ import androidx.media3.session.MediaSessionService
 import io.github.bakker.lyrion.app.AppLog
 import io.github.bakker.lyrion.app.LyrionApp
 import io.github.bakker.lyrion.app.ui.MainActivity
+import io.github.bakker.lyrion.core.comet.CometClient
+import io.github.bakker.lyrion.core.comet.liveOrPoll
 import io.github.bakker.lyrion.core.model.PlayerStatus
 import io.github.bakker.lyrion.core.rpc.LmsClient
 import io.github.bakker.lyrion.core.rpc.pause
 import io.github.bakker.lyrion.core.rpc.playerStatus
+import io.github.bakker.lyrion.core.rpc.playerStatusUpdates
 import io.github.bakker.lyrion.core.rpc.resume
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
@@ -31,10 +34,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /**
- * Keeps a media session for the chosen LMS player: notification and lock-screen controls,
+ * Keeps a media session for the chosen LMS player, kept current by LMS live (Comet) updates: notification and lock-screen controls,
  * headset and Bluetooth buttons, volume keys, and pausing during phone calls.
  *
  * The app binds to it while visible. When the LMS player is playing, Media3 keeps it running in
@@ -51,6 +55,7 @@ class PlaybackService : MediaSessionService() {
 
     private var target: PlaybackTarget? = null
     private var client: LmsClient? = null
+    private var comet: CometClient? = null
     private var status: PlayerStatus? = null
     private var failing = false
     private var idleSince: Long? = null
@@ -76,8 +81,13 @@ class PlaybackService : MediaSessionService() {
         addSession(session)
         callMonitor = CallMonitor(this, ::onInCallChanged)
 
-        scope.launch { app.playback.target.collect { onTarget(it) } }
-        scope.launch { pollLoop() }
+        scope.launch {
+            app.playback.target.collectLatest { t ->
+                onTarget(t)
+                if (t != null) followLive(t)
+            }
+        }
+        scope.launch { housekeeping() }
         AppLog.i(TAG, "Playback service started")
     }
 
@@ -104,22 +114,37 @@ class PlaybackService : MediaSessionService() {
         target = newTarget
         status = null
         client = newTarget?.let { LmsClient(it.config) }
+        comet = newTarget?.let { CometClient(it.config) }
         val user = newTarget?.config?.username
         httpFactory.setDefaultRequestProperties(
             if (user.isNullOrEmpty()) emptyMap()
             else mapOf("Authorization" to okhttp3.Credentials.basic(user, newTarget.config.password.orEmpty())),
         )
         player.update(client, newTarget?.playerId, null)
-        scope.launch { fetchStatus() }
     }
 
-    private suspend fun pollLoop() {
+    /** Live updates for the target player; polls every few seconds while they are unavailable. */
+    private suspend fun followLive(t: PlaybackTarget) {
+        val cometClient = comet ?: return
+        liveOrPoll(
+            live = { cometClient.playerStatusUpdates(t.playerId) },
+            poll = { fetchStatus(); null },
+            pollMillis = 3_000,
+            onLiveDown = { e -> AppLog.w(TAG, "Live updates unavailable, polling: ${e?.message ?: "stream ended"}") },
+            onLiveUp = { AppLog.i(TAG, "Live updates on") },
+        ).collect { fresh ->
+            if (target != t) return@collect
+            status = fresh
+            failing = false
+            player.update(client, t.playerId, fresh)
+        }
+    }
+
+    private suspend fun housekeeping() {
         while (true) {
-            fetchStatus()
             updateCallMonitor()
             if (stopIfIdle()) return
-            val fast = app.playback.appVisible.value || player.isLmsPlaying
-            delay(if (fast) 1_000 else 5_000)
+            delay(5_000)
         }
     }
 

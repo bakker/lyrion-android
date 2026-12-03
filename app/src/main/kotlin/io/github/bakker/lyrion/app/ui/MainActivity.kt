@@ -61,12 +61,14 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         (application as LyrionApp).playback.appVisible.value = true
+        viewModel.onVisibilityChanged(true)
         controller = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java)))
             .buildAsync()
     }
 
     override fun onStop() {
         (application as LyrionApp).playback.appVisible.value = false
+        viewModel.onVisibilityChanged(false)
         controller?.let { MediaController.releaseFuture(it) }
         controller = null
         super.onStop()
