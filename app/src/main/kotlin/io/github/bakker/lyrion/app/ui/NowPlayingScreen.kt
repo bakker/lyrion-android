@@ -64,6 +64,7 @@ fun NowPlayingScreen(state: UiState, vm: MainViewModel) {
                 title = { Text(status?.playerName ?: "Player", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { TextButton(onClick = vm::closePlayer) { Text("Players") } },
                 actions = {
+                    TextButton(onClick = vm::openLibrary) { Text("Library") }
                     TextButton(onClick = vm::openQueue) { Text("Queue") }
                     if (status != null) {
                         TextButton(onClick = vm::togglePower) { Text(if (status.isPoweredOn) "Turn off" else "Turn on") }

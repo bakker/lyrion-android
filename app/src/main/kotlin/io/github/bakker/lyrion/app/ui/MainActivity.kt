@@ -29,11 +29,13 @@ class MainActivity : ComponentActivity() {
                 BackHandler(enabled = state.screen == Screen.BugReport) { viewModel.closeBugReport() }
                 BackHandler(enabled = state.screen == Screen.NowPlaying) { viewModel.closePlayer() }
                 BackHandler(enabled = state.screen == Screen.Queue) { viewModel.closeQueue() }
+                BackHandler(enabled = state.screen == Screen.Library) { viewModel.libraryBack() }
                 when (state.screen) {
                     Screen.Setup -> SetupScreen(state, viewModel)
                     Screen.Players -> PlayersScreen(state, viewModel)
                     Screen.NowPlaying -> NowPlayingScreen(state, viewModel)
                     Screen.Queue -> QueueScreen(state, viewModel)
+                    Screen.Library -> LibraryScreen(state, viewModel)
                     Screen.BugReport -> BugReportScreen(state, viewModel)
                 }
             }
