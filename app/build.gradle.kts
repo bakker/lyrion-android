@@ -26,6 +26,14 @@ android {
     }
 
     signingConfigs {
+        // A committed, non-secret debug key: every CI debug build is signed the same way,
+        // so a newer nightly APK installs over an older one.
+        getByName("debug") {
+            storeFile = file("debug-signing.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         if (keystorePath != null) {
             create("release") {
                 storeFile = file(keystorePath)
