@@ -34,6 +34,8 @@ import io.github.bakker.lyrion.core.rpc.LmsClient
 import io.github.bakker.lyrion.core.rpc.LmsException
 import io.github.bakker.lyrion.core.rpc.PlayerControl
 import io.github.bakker.lyrion.core.rpc.LibraryItem
+import io.github.bakker.lyrion.core.rpc.PlayerSettings
+import io.github.bakker.lyrion.core.rpc.playerSettings
 import io.github.bakker.lyrion.core.rpc.LibraryKind
 import io.github.bakker.lyrion.core.rpc.QueueAction
 import io.github.bakker.lyrion.core.rpc.QueuePage
@@ -65,7 +67,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class Screen { Setup, Players, NowPlaying, Queue, Library, BugReport, Settings }
+enum class Screen { Setup, Players, NowPlaying, Queue, Library, BugReport, Settings, PlayerSettings, WebSettings }
 
 /** A page in the library browser; the browser keeps a stack of these for Back. */
 sealed interface LibraryView {
@@ -105,7 +107,15 @@ data class UiState(
     val pauseOnCall: Boolean = false,
     val resumeAfterCall: Boolean = true,
     val localPlayerEnabled: Boolean = false,
+    /** Settings of the selected player; null while loading. */
+    val playerSettings: PlayerSettings? = null,
+    /** Short result or error of the last settings change. */
+    val settingsMessage: String? = null,
+    /** LMS's own settings pages shown in the app, and the screen to return to. */
+    val webSettings: WebSettingsPage? = null,
 )
+
+data class WebSettingsPage(val url: String, val title: String, val returnTo: Screen)
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as LyrionApp
@@ -396,6 +406,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update { it.copy(error = "Command failed: ${e.message}") }
             }
         }
+    }
+
+    // --- Player and server settings -----------------------------------------------------------
+
+    fun openPlayerSettings() {
+        _state.update { it.copy(screen = Screen.PlayerSettings, playerSettings = null, settingsMessage = null) }
+        viewModelScope.launch { loadPlayerSettings() }
+    }
+
+    fun closePlayerSettings() {
+        _state.update { it.copy(screen = Screen.NowPlaying, playerSettings = null, settingsMessage = null) }
+    }
+
+    private suspend fun loadPlayerSettings() {
+        val lms = client ?: return
+        val id = state.value.selectedPlayerId ?: return
+        try {
+            val settings = lms.playerSettings(id)
+            if (state.value.selectedPlayerId == id) _state.update { it.copy(playerSettings = settings) }
+        } catch (e: IOException) {
+            AppLog.w(TAG, "Loading player settings failed", e)
+            _state.update { it.copy(settingsMessage = "Could not load the settings: ${e.message}") }
+        }
+    }
+
+    /** Runs one settings change against the selected player, then reads the settings back. */
+    fun changePlayerSetting(done: String? = null, change: suspend LmsClient.(playerId: String) -> Unit) {
+        val lms = client ?: return
+        val id = state.value.selectedPlayerId ?: return
+        viewModelScope.launch {
+            try {
+                lms.change(id)
+                _state.update { it.copy(settingsMessage = done) }
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Changing a player setting failed", e)
+                _state.update { it.copy(settingsMessage = "Could not change that: ${e.message}") }
+            }
+            loadPlayerSettings()
+            fetchStatus(id)
+        }
+    }
+
+    /** Opens LMS's own settings pages: the player's when [playerId] is set, else the server's. */
+    fun openWebSettings(playerId: String?) {
+        val cfg = state.value.server ?: return
+        val url = cfg.baseUrl + "settings/index.html" +
+            (playerId?.let { "?playerid=" + java.net.URLEncoder.encode(it, "UTF-8") } ?: "")
+        val title = if (playerId != null) "Extra player settings" else "Server settings"
+        _state.update { it.copy(webSettings = WebSettingsPage(url, title, it.screen), screen = Screen.WebSettings) }
+    }
+
+    fun closeWebSettings() {
+        _state.update { it.copy(screen = it.webSettings?.returnTo ?: Screen.Players, webSettings = null) }
+        if (state.value.screen == Screen.PlayerSettings) viewModelScope.launch { loadPlayerSettings() }
     }
 
     // --- Queue -----------------------------------------------------------------------------

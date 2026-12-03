@@ -395,6 +395,17 @@ fun SettingsScreen(
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())) {
             Text(
+                "Server",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            ListItem(
+                headlineContent = { Text("Server settings") },
+                supportingContent = { Text("LMS's own settings pages: library, plugins, players, security and more.") },
+                modifier = Modifier.clickable { vm.openWebSettings(null) },
+            )
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            Text(
                 "This phone",
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),

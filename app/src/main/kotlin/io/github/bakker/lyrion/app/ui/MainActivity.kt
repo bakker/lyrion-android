@@ -106,6 +106,7 @@ class MainActivity : ComponentActivity() {
                 BackHandler(enabled = state.screen == Screen.Queue) { viewModel.closeQueue() }
                 BackHandler(enabled = state.screen == Screen.Library) { viewModel.libraryBack() }
                 BackHandler(enabled = state.screen == Screen.Settings) { viewModel.closeSettings() }
+                BackHandler(enabled = state.screen == Screen.PlayerSettings) { viewModel.closePlayerSettings() }
                 when (state.screen) {
                     Screen.Setup -> SetupScreen(state, viewModel, ::requestLocalNetwork, ::openAppSettings)
                     Screen.Players -> PlayersScreen(state, viewModel)
@@ -114,6 +115,8 @@ class MainActivity : ComponentActivity() {
                     Screen.Library -> LibraryScreen(state, viewModel)
                     Screen.BugReport -> BugReportScreen(state, viewModel)
                     Screen.Settings -> SettingsScreen(state, viewModel, ::changePauseOnCall, ::changeLocalPlayer, ::openAppSettings)
+                    Screen.PlayerSettings -> PlayerSettingsScreen(state, viewModel)
+                    Screen.WebSettings -> WebSettingsScreen(state, viewModel)
                 }
             }
         }
