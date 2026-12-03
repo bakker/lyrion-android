@@ -7,6 +7,17 @@ plugins {
 val appVersionName = providers.gradleProperty("appVersionName").getOrElse("0.1.0-dev")
 val appVersionCode = providers.gradleProperty("appVersionCode").map { it.toInt() }.getOrElse(1)
 
+// Build identity for bug reports: the GitHub Actions run number and commit, empty for local builds.
+val ciRunNumber: String = System.getenv("GITHUB_RUN_NUMBER").orEmpty()
+val ciCommit: String = System.getenv("GITHUB_SHA").orEmpty()
+val isPrerelease = appVersionName.contains('-')
+// Pre-release and nightly builds carry the run and short commit, e.g. 0.1.0-dev+57.ab12cd3.
+val fullVersionName = if (isPrerelease && ciRunNumber.isNotEmpty() && ciCommit.isNotEmpty()) {
+    "$appVersionName+$ciRunNumber.${ciCommit.take(7)}"
+} else {
+    appVersionName
+}
+
 // Release signing is read from environment variables so no key material lives in the repo.
 val keystorePath: String? = System.getenv("SIGNING_KEYSTORE_PATH")
 
@@ -20,9 +31,11 @@ android {
         minSdk = 26
         targetSdk = 37
         versionCode = appVersionCode
-        versionName = appVersionName
+        versionName = fullVersionName
         buildConfigField("String", "ISSUE_REPO", "\"bakker/Lyrion-android\"")
-        buildConfigField("boolean", "IS_PRERELEASE", (appVersionName.contains('-')).toString())
+        buildConfigField("boolean", "IS_PRERELEASE", isPrerelease.toString())
+        buildConfigField("String", "CI_RUN_NUMBER", "\"$ciRunNumber\"")
+        buildConfigField("String", "GIT_COMMIT", "\"$ciCommit\"")
     }
 
     signingConfigs {

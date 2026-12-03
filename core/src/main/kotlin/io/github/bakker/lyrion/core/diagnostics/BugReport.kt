@@ -19,6 +19,8 @@ data class EnvironmentInfo(
     val serverVersion: String? = null,
     val playerModels: List<String> = emptyList(),
     val connection: String? = null,
+    /** Where the build came from, e.g. "CI run #57, commit ab12cd3…", or null for a local build. */
+    val build: String? = null,
 )
 
 /**
@@ -39,6 +41,7 @@ data class BugReport(
         appendLine("### Environment")
         with(environment) {
             appendLine("- App: $appVersion ($buildType)")
+            if (build != null) appendLine("- Build: $build")
             appendLine("- Android: $androidVersion")
             appendLine("- Device: $device")
             appendLine("- LMS: ${serverVersion ?: "not connected"}")

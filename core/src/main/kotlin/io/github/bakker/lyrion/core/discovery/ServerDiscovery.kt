@@ -24,6 +24,8 @@ import kotlinx.coroutines.withContext
  * Android while a VPN such as Tailscale is up (EPERM), so callers should pass the subnet broadcast
  * address of the Wi-Fi network and bind the socket to that network in [configureSocket].
  * A failed send to one target is logged through [onSendError] and does not stop the others.
+ * If [configureSocket] fails (for example Network.bindSocket refused with EPERM), the failure goes
+ * to [onSetupError] and this search returns nothing instead of throwing.
  *
  * On Android the caller must also hold a WifiManager.MulticastLock while this runs.
  */
@@ -32,12 +34,18 @@ class ServerDiscovery(
     private val port: Int = DiscoveryPacket.PORT,
     private val configureSocket: (DatagramSocket) -> Unit = {},
     private val onSendError: (InetAddress, IOException) -> Unit = { _, _ -> },
+    private val onSetupError: (IOException) -> Unit = {},
 ) {
     suspend fun discover(timeoutMillis: Long = 3000, attempts: Int = 2): List<DiscoveredServer> =
         withContext(Dispatchers.IO) {
             val found = linkedMapOf<String, DiscoveredServer>()
             DatagramSocket().use { socket ->
-                configureSocket(socket)
+                try {
+                    configureSocket(socket)
+                } catch (e: IOException) {
+                    onSetupError(e)
+                    return@withContext emptyList()
+                }
                 socket.broadcast = true
                 val request = DiscoveryPacket.request()
                 val buffer = ByteArray(1500)

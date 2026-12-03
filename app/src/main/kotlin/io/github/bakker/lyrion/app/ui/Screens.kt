@@ -84,7 +84,12 @@ private fun CrashBanner(state: UiState, vm: MainViewModel) {
 }
 
 @Composable
-fun SetupScreen(state: UiState, vm: MainViewModel) {
+fun SetupScreen(
+    state: UiState,
+    vm: MainViewModel,
+    requestLocalNetwork: () -> Unit = {},
+    openAppSettings: () -> Unit = {},
+) {
     val saved = state.server
     var host by rememberSaveable { mutableStateOf(saved?.host.orEmpty()) }
     var port by rememberSaveable { mutableStateOf((saved?.port ?: 9000).toString()) }
@@ -108,7 +113,18 @@ fun SetupScreen(state: UiState, vm: MainViewModel) {
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
-            if (state.discovering) {
+            if (state.needsLocalNetwork) {
+                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "To search for servers, Lyrion needs access to your local network. " +
+                            "Android shows this as the \"Nearby devices\" permission.",
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = requestLocalNetwork) { Text("Allow") }
+                        TextButton(onClick = openAppSettings) { Text("Open settings") }
+                    }
+                }
+            } else if (state.discovering) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(12.dp))

@@ -94,4 +94,17 @@ class ServerDiscoveryTest {
             assertEquals(listOf("lms"), servers.map { it.name })
         }
     }
+
+    /** Bart's report on 2026-12-03: binding to the Wi-Fi network was refused (EPERM) and the whole search failed. */
+    @Test
+    fun refusedSocketSetupReturnsNothingInsteadOfThrowing() = kotlinx.coroutines.runBlocking {
+        val errors = mutableListOf<String>()
+        val discovery = io.github.bakker.lyrion.core.discovery.ServerDiscovery(
+            targets = listOf(java.net.InetAddress.getLoopbackAddress()),
+            configureSocket = { throw java.net.SocketException("Binding socket to network 100 failed: EPERM") },
+            onSetupError = { errors += it.message.orEmpty() },
+        )
+        assertEquals(emptyList<Any>(), discovery.discover(timeoutMillis = 300, attempts = 1))
+        assertEquals(listOf("Binding socket to network 100 failed: EPERM"), errors)
+    }
 }

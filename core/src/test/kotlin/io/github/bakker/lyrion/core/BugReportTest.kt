@@ -36,6 +36,13 @@ class BugReportTest {
     }
 
     @Test
+    fun markdownShowsBuildIdentityUnredacted() {
+        val build = "CI run #57, commit [ab12cd3](https://github.com/bakker/Lyrion-android/commit/ab12cd3456789)"
+        val md = BugReport("t", "d", env.copy(build = build)).toMarkdown()
+        assertTrue(md.contains("- Build: $build"))
+    }
+
+    @Test
     fun issueUrlIsPrefilledAndTrimmedToLimit() {
         val log = (1..2000).map { "I/Tag: line $it with some padding text to make it long" }
         val (url, trimmed) = BugReport("Title", "desc", env, log).gitHubIssueUrl("bakker/Lyrion-android")

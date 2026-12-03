@@ -52,6 +52,7 @@ class AndroidDiscovery(private val context: Context) {
                             targets = targets,
                             configureSocket = { network.bindSocket(it) },
                             onSendError = ::logSendError,
+                            onSetupError = { e -> AppLog.w(TAG, "Could not use a local network: ${e.message}") },
                         ).discover()
                     }
                 }

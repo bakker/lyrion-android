@@ -8,21 +8,48 @@
 
 package io.github.bakker.lyrion.app.ui
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
+import io.github.bakker.lyrion.app.data.LocalNetworkPermission
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
 
+    // Android 17+: "Nearby devices" (local network) access, needed to find and reach a server on the LAN.
+    private val localNetworkRequest =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            viewModel.localNetworkPermissionResult(granted)
+        }
+
+    private fun requestLocalNetwork() = localNetworkRequest.launch(LocalNetworkPermission.NAME)
+
+    private fun openAppSettings() {
+        startActivity(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)),
+        )
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (viewModel.state.value.needsLocalNetwork && !LocalNetworkPermission.isMissing(this)) {
+            viewModel.localNetworkPermissionResult(true)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null && LocalNetworkPermission.isMissing(this)) requestLocalNetwork()
         setContent {
             LyrionTheme {
                 val state by viewModel.state.collectAsStateWithLifecycle()
@@ -31,7 +58,7 @@ class MainActivity : ComponentActivity() {
                 BackHandler(enabled = state.screen == Screen.Queue) { viewModel.closeQueue() }
                 BackHandler(enabled = state.screen == Screen.Library) { viewModel.libraryBack() }
                 when (state.screen) {
-                    Screen.Setup -> SetupScreen(state, viewModel)
+                    Screen.Setup -> SetupScreen(state, viewModel, ::requestLocalNetwork, ::openAppSettings)
                     Screen.Players -> PlayersScreen(state, viewModel)
                     Screen.NowPlaying -> NowPlayingScreen(state, viewModel)
                     Screen.Queue -> QueueScreen(state, viewModel)
