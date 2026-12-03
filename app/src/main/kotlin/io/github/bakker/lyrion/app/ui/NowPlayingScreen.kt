@@ -19,13 +19,16 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -40,7 +43,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -102,7 +108,7 @@ fun NowPlayingScreen(state: UiState, vm: MainViewModel) {
                 val queueIndex = status?.queueIndex
                 if (status != null && status.queueLength > 0 && queueIndex != null) {
                     Text(
-                        "Track ${queueIndex + 1} of ${status.queueLength}",
+                        "${queueIndex + 1} of ${status.queueLength}",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -112,28 +118,12 @@ fun NowPlayingScreen(state: UiState, vm: MainViewModel) {
             if (status != null) {
                 val duration = status.duration ?: track?.duration
                 Progress(livePosition(status, state.statusAt, duration), duration, onSeek = vm::seekTo)
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(24.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OutlinedButton(onClick = vm::skipPrevious) { Text("Prev", fontSize = 16.sp) }
-                    FilledIconButton(onClick = vm::togglePlay, modifier = Modifier.padding(4.dp)) {
-                        Text(if (status.mode == PlayMode.Play) "II" else "▶", fontSize = 20.sp)
-                    }
-                    OutlinedButton(onClick = vm::skipNext) { Text("Next", fontSize = 16.sp) }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(onClick = vm::cycleShuffle) {
-                        Text(
-                            when (status.shuffle) {
-                                ShuffleMode.Off -> "Shuffle: off"
-                                ShuffleMode.Tracks -> "Shuffle: tracks"
-                                ShuffleMode.Releases -> "Shuffle: releases"
-                            },
-                        )
-                    }
-                    OutlinedButton(onClick = vm::cycleRepeat) { Text(vm.repeatState(state).label) }
-                }
+                TransportRow(
+                    playing = status.mode == PlayMode.Play,
+                    shuffle = status.shuffle,
+                    repeat = vm.repeatState(state),
+                    vm = vm,
+                )
                 Volume(status.volume, status.isMuted, status.volumeFixed, onChange = vm::changeVolume, onMute = vm::toggleMute)
             }
 
@@ -242,3 +232,80 @@ private fun livePosition(status: PlayerStatus, statusAt: Long, duration: Double?
     val moved = status.position + (now - statusAt).coerceAtLeast(0) / 1000.0
     return if (duration != null && duration > 0) moved.coerceAtMost(duration) else moved
 }
+
+/** Repeat · Previous · Play/Pause · Next · Shuffle in one row, as lms-material lays them out. */
+@Composable
+private fun TransportRow(playing: Boolean, shuffle: ShuffleMode, repeat: RepeatState, vm: MainViewModel) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ModeButton(
+            icon = if (repeat == RepeatState.Track) PlayerIcons.RepeatOne else PlayerIcons.Repeat,
+            symbol = if (repeat == RepeatState.DontStopTheMusic) "∞" else null,
+            on = repeat != RepeatState.Off,
+            caption = when (repeat) {
+                RepeatState.Off -> null
+                RepeatState.Track -> "track"
+                RepeatState.Queue -> "queue"
+                RepeatState.DontStopTheMusic -> "DSTM"
+            },
+            description = repeat.label,
+            onClick = vm::cycleRepeat,
+        )
+        IconButton(onClick = vm::skipPrevious, modifier = Modifier.size(56.dp)) {
+            Icon(PlayerIcons.SkipPrevious, contentDescription = "Previous", modifier = Modifier.size(36.dp))
+        }
+        FilledIconButton(onClick = vm::togglePlay, modifier = Modifier.size(72.dp)) {
+            Icon(
+                if (playing) PlayerIcons.Pause else PlayerIcons.Play,
+                contentDescription = if (playing) "Pause" else "Play",
+                modifier = Modifier.size(40.dp),
+            )
+        }
+        IconButton(onClick = vm::skipNext, modifier = Modifier.size(56.dp)) {
+            Icon(PlayerIcons.SkipNext, contentDescription = "Next", modifier = Modifier.size(36.dp))
+        }
+        ModeButton(
+            icon = PlayerIcons.Shuffle,
+            symbol = null,
+            on = shuffle != ShuffleMode.Off,
+            caption = when (shuffle) {
+                ShuffleMode.Off -> null
+                ShuffleMode.Tracks -> "tracks"
+                ShuffleMode.Releases -> "releases"
+            },
+            description = when (shuffle) {
+                ShuffleMode.Off -> "Shuffle: off"
+                ShuffleMode.Tracks -> "Shuffle: tracks"
+                ShuffleMode.Releases -> "Shuffle: releases"
+            },
+            onClick = vm::cycleShuffle,
+        )
+    }
+}
+
+/** A mode toggle: dimmed when off, accent-coloured with a small caption naming the mode when on. */
+@Composable
+private fun ModeButton(
+    icon: ImageVector,
+    symbol: String?,
+    on: Boolean,
+    caption: String?,
+    description: String,
+    onClick: () -> Unit,
+) {
+    val color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(64.dp)) {
+        IconButton(onClick = onClick) {
+            if (symbol != null) {
+                Text(symbol, color = color, fontSize = 26.sp, modifier = Modifier.semantics { contentDescription = description })
+            } else {
+                Icon(icon, contentDescription = description, tint = color, modifier = Modifier.size(28.dp))
+            }
+        }
+        Text(caption.orEmpty(), style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1)
+    }
+}
+
