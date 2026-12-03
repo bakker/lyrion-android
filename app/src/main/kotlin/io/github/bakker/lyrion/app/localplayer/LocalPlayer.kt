@@ -58,6 +58,8 @@ class LocalPlayer(
     private val onPauseStateChanged: (paused: Boolean) -> Unit = {},
     private val onPlaybackEnded: (streamEnded: Boolean) -> Unit = {},
     private val onPlaybackError: () -> Unit = {},
+    /** The phone paused playback by itself: another app took the audio, or headphones were unplugged. */
+    private val onPausedByPhone: () -> Unit = {},
     private val onDecoderLoadFinished: () -> Unit = {},
     onDecodingFinished: () -> Unit = {},
     onAudioStreamFlushed: () -> Unit = {},
@@ -146,11 +148,14 @@ class LocalPlayer(
             .setLoadControl(loadControl)
             // Keep Wi-Fi and the CPU awake while streaming with the screen off.
             .setWakeMode(C.WAKE_MODE_NETWORK)
-            // LMS decides when to play and pause; don't take audio focus behind its back.
+            // Take audio focus like any music app, so other media apps stop when this player
+            // starts. When another app takes it (or headphones are unplugged), ExoPlayer pauses
+            // and onPausedByPhone tells LMS, so the server's state stays right.
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
-                false,
+                true,
             )
+            .setHandleAudioBecomingNoisy(true)
             .build()
         // The server sends the next track's stream command while the current track is still
         // playing. Pre-buffer it so it's ready once playback reaches the playlist item,
@@ -301,6 +306,14 @@ class LocalPlayer(
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
         super.onPlayWhenReadyChanged(playWhenReady, reason)
+        if (!playWhenReady && (
+                reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS ||
+                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY
+                )
+        ) {
+            Log.d(TAG, "Paused by the phone (reason $reason)")
+            onPausedByPhone()
+        }
         if (readyForPlayback) {
             onPauseStateChanged(!playWhenReady)
         }
