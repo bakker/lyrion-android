@@ -1,0 +1,47 @@
+name: Bug report
+description: Something doesn't work as expected
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Tip: **Report a bug** in the app fills in most of this for you, including the app's log.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: input
+    id: app-version
+    attributes:
+      label: App version
+      placeholder: "0.1.0-beta.1"
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Phone and Android version
+      placeholder: "Pixel 9, Android 16"
+  - type: input
+    id: lms
+    attributes:
+      label: LMS version and players
+      placeholder: "LMS 9.0.3; squeezelite, Squeezebox Touch"
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where did it happen?
+      options:
+        - Phone or tablet app
+        - Android Auto
+        - Local player (phone playing music)
+        - Other
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Paste the log if you have one. Remove anything private first.
+      render: text

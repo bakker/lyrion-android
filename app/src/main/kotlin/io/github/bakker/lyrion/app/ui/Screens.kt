@@ -1,0 +1,360 @@
+/*
+ * This file is part of Lyrion-android, a native Android client and player for Lyrion Music Server.
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version. See the LICENSE file for details.
+ */
+
+@file:OptIn(ExperimentalMaterial3Api::class)
+
+package io.github.bakker.lyrion.app.ui
+
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
+import io.github.bakker.lyrion.app.BuildConfig
+import io.github.bakker.lyrion.core.model.Player
+import io.github.bakker.lyrion.core.model.ServerConfig
+
+@Composable
+private fun CrashBanner(state: UiState, vm: MainViewModel) {
+    if (state.pendingCrash == null) return
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+        modifier = Modifier.fillMaxWidth().padding(16.dp),
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Text("The app crashed last time", style = MaterialTheme.typography.titleMedium)
+            Text("Would you like to report it? You'll see everything before it is sent.")
+            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                TextButton(onClick = vm::dismissCrash) { Text("Dismiss") }
+                TextButton(onClick = { vm.openBugReport(includeCrash = true) }) { Text("Report") }
+            }
+        }
+    }
+}
+
+@Composable
+fun SetupScreen(state: UiState, vm: MainViewModel) {
+    val saved = state.server
+    var host by rememberSaveable { mutableStateOf(saved?.host.orEmpty()) }
+    var port by rememberSaveable { mutableStateOf((saved?.port ?: 9000).toString()) }
+    var user by rememberSaveable { mutableStateOf(saved?.username.orEmpty()) }
+    var password by rememberSaveable { mutableStateOf("") }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Connect to Lyrion") },
+                actions = { TextButton(onClick = { vm.openBugReport() }) { Text("Report a bug") } },
+            )
+        },
+    ) { padding ->
+        Column(
+            Modifier.padding(padding).fillMaxSize().imePadding().verticalScroll(rememberScrollState()),
+        ) {
+            CrashBanner(state, vm)
+            Text(
+                "Servers on this network",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            if (state.discovering) {
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Text("Searching…")
+                }
+            } else if (state.discovered.isEmpty()) {
+                Text(
+                    "No server answered. Check that you are on the same network, or enter the address below.",
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
+            state.discovered.forEach { server ->
+                ListItem(
+                    headlineContent = { Text(server.name) },
+                    supportingContent = {
+                        Text("${server.host}:${server.httpPort}" + (server.version?.let { " · LMS $it" } ?: ""))
+                    },
+                    modifier = Modifier.clickable(enabled = !state.connecting) {
+                        vm.connect(ServerConfig(server.host, server.httpPort, name = server.name))
+                    },
+                )
+            }
+            TextButton(
+                onClick = vm::discover,
+                enabled = !state.discovering,
+                modifier = Modifier.padding(horizontal = 8.dp),
+            ) { Text("Search again") }
+
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Or enter the address", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Away from home, use a VPN such as Tailscale and enter the server's VPN address.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedTextField(
+                    value = host,
+                    onValueChange = { host = it.trim() },
+                    label = { Text("Host name or IP address") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = port,
+                    onValueChange = { port = it.filter(Char::isDigit).take(5) },
+                    label = { Text("Port") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = user,
+                    onValueChange = { user = it },
+                    label = { Text("Username (only if the server has a password)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Password") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                Button(
+                    onClick = {
+                        vm.connect(
+                            ServerConfig(
+                                host = host,
+                                port = port.toIntOrNull() ?: 9000,
+                                username = user.ifBlank { null },
+                                password = password.ifBlank { null },
+                            ),
+                        )
+                    },
+                    enabled = host.isNotBlank() && !state.connecting,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(if (state.connecting) "Connecting…" else "Connect") }
+            }
+        }
+    }
+}
+
+@Composable
+fun PlayersScreen(state: UiState, vm: MainViewModel) {
+    val status = state.status
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(state.server?.name ?: state.server?.host ?: "Lyrion")
+                        if (status != null) {
+                            Text("LMS ${status.version}", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                },
+                actions = {
+                    TextButton(onClick = vm::refresh, enabled = !state.connecting) { Text("Refresh") }
+                    TextButton(onClick = vm::changeServer) { Text("Server") }
+                    TextButton(onClick = { vm.openBugReport() }) { Text("Bug") }
+                },
+            )
+        },
+    ) { padding ->
+        LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+            item { CrashBanner(state, vm) }
+            if (status != null) {
+                item {
+                    Text(
+                        listOfNotNull(
+                            status.totalAlbums?.let { "$it albums" },
+                            status.totalArtists?.let { "$it artists" },
+                            status.totalSongs?.let { "$it tracks" },
+                        ).joinToString(" · "),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+                item {
+                    Text(
+                        "Players",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
+                if (status.players.isEmpty()) {
+                    item { Text("No players are known to this server yet.", Modifier.padding(16.dp)) }
+                }
+                items(status.players, key = { it.id }) { PlayerRow(it) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerRow(player: Player) {
+    val stateText = when {
+        !player.isConnected -> "Disconnected"
+        !player.isPoweredOn -> "Off"
+        player.isPlaying -> "Playing"
+        else -> "Idle"
+    }
+    ListItem(
+        headlineContent = { Text(player.name) },
+        supportingContent = { Text(player.modelName ?: player.model ?: "Unknown model") },
+        trailingContent = { Text(stateText, style = MaterialTheme.typography.labelLarge) },
+    )
+}
+
+@Composable
+fun BugReportScreen(state: UiState, vm: MainViewModel) {
+    val context = LocalContext.current
+    var title by rememberSaveable { mutableStateOf(if (state.reportCrash != null) "App crashed" else "") }
+    var description by rememberSaveable { mutableStateOf("") }
+    var includeLog by rememberSaveable { mutableStateOf(true) }
+    val (report, redactor) = remember(title, description, includeLog, state.reportCrash) {
+        vm.buildReport(title, description, includeLog)
+    }
+    val preview = remember(report, redactor) { report.toMarkdown(redactor) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Report a bug") },
+                navigationIcon = { TextButton(onClick = vm::closeBugReport) { Text("Back") } },
+            )
+        },
+    ) { padding ->
+        Column(
+            Modifier.padding(padding).fillMaxSize().imePadding().verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                "Reports go to the project's public GitHub page. Server addresses, user names, " +
+                    "passwords and device IDs are removed. Check the preview before sending.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                label = { Text("Short summary") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = description,
+                onValueChange = { description = it },
+                label = { Text("What happened, and what did you expect?") },
+                minLines = 4,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Include the app's recent log", Modifier.weight(1f))
+                Switch(checked = includeLog, onCheckedChange = { includeLog = it })
+            }
+            Text("Preview", style = MaterialTheme.typography.titleMedium)
+            Surface(
+                tonalElevation = 2.dp,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+            ) {
+                Text(
+                    preview,
+                    fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                        .horizontalScroll(rememberScrollState()).padding(12.dp),
+                )
+            }
+            Button(
+                onClick = {
+                    val url = vm.issueUrl(report, redactor)
+                    try {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+                        vm.reportSent()
+                    } catch (_: ActivityNotFoundException) {
+                        // No browser: fall through to sharing.
+                    }
+                },
+                enabled = title.isNotBlank(),
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Open as GitHub issue") }
+            OutlinedButton(
+                onClick = {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "[Lyrion Android] " + title)
+                        putExtra(Intent.EXTRA_TEXT, preview)
+                    }
+                    context.startActivity(Intent.createChooser(send, "Send report"))
+                    vm.reportSent()
+                },
+                enabled = title.isNotBlank(),
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Share or e-mail instead") }
+            Text(
+                "Version ${BuildConfig.VERSION_NAME}",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            )
+        }
+    }
+}
