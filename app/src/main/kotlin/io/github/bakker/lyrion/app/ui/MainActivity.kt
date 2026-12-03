@@ -27,6 +27,7 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import io.github.bakker.lyrion.app.LyrionApp
 import io.github.bakker.lyrion.app.data.LocalNetworkPermission
+import io.github.bakker.lyrion.app.localplayer.LocalPlaybackService
 import io.github.bakker.lyrion.app.playback.CallMonitor
 import io.github.bakker.lyrion.app.playback.PlaybackService
 
@@ -55,6 +56,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun changeLocalPlayer(enabled: Boolean) {
+        viewModel.setLocalPlayerEnabled(enabled)
+        if (enabled) LocalPlaybackService.startIfEnabled(this) else LocalPlaybackService.stop(this)
+    }
+
     /** Binding to the playback service while visible starts it and its media session. */
     private var controller: ListenableFuture<MediaController>? = null
 
@@ -62,6 +68,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         (application as LyrionApp).playback.appVisible.value = true
         viewModel.onVisibilityChanged(true)
+        LocalPlaybackService.startIfEnabled(this)
         controller = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java)))
             .buildAsync()
     }
@@ -106,7 +113,7 @@ class MainActivity : ComponentActivity() {
                     Screen.Queue -> QueueScreen(state, viewModel)
                     Screen.Library -> LibraryScreen(state, viewModel)
                     Screen.BugReport -> BugReportScreen(state, viewModel)
-                    Screen.Settings -> SettingsScreen(state, viewModel, ::changePauseOnCall, ::openAppSettings)
+                    Screen.Settings -> SettingsScreen(state, viewModel, ::changePauseOnCall, ::changeLocalPlayer, ::openAppSettings)
                 }
             }
         }

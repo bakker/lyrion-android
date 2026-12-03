@@ -104,6 +104,7 @@ data class UiState(
     val libraryMessage: String? = null,
     val pauseOnCall: Boolean = false,
     val resumeAfterCall: Boolean = true,
+    val localPlayerEnabled: Boolean = false,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -113,6 +114,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             pendingCrash = app.crashStore.pending(),
             pauseOnCall = app.settings.pauseOnCall,
             resumeAfterCall = app.settings.resumeAfterCall,
+            localPlayerEnabled = app.settings.localPlayerEnabled,
         ),
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -274,6 +276,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         app.settings.pauseOnCall = enabled
         AppLog.i(TAG, "Pause during calls ${if (enabled) "on" else "off"}")
         _state.update { it.copy(pauseOnCall = enabled) }
+    }
+
+    /** The activity starts or stops the service; this only records the choice. */
+    fun setLocalPlayerEnabled(enabled: Boolean) {
+        app.settings.localPlayerEnabled = enabled
+        AppLog.i(TAG, "Local player ${if (enabled) "on" else "off"}")
+        _state.update { it.copy(localPlayerEnabled = enabled) }
     }
 
     fun setResumeAfterCall(enabled: Boolean) {

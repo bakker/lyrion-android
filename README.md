@@ -54,7 +54,7 @@ Built on what the LMS community made possible, with thanks to:
 
 - [Lyrion Music Server](https://github.com/LMS-Community/slimserver) and the LMS community
 - [lms-material](https://github.com/CDrummond/lms-material) by Craig Drummond, the reference for features and UX
-- [Squeeze Client](https://github.com/maniac103/squeezeclient) by Danny Baumann, whose local-player approach (GPL-3.0) this app follows
+- [Squeeze Client](https://github.com/maniac103/squeezeclient) by Danny Baumann (GPL-3.0): the local player (SlimProto and ExoPlayer code) is ported from it, with credit in each file
 - [squeezelite](https://github.com/ralph-irving/squeezelite) and [Squeezer](https://github.com/kaaholst/android-squeezer)
 
 Code reused from other projects keeps its original copyright notice.
