@@ -1,14 +1,17 @@
 package io.github.bakker.lyrion.core
 
 import io.github.bakker.lyrion.core.model.ServerConfig
+import io.github.bakker.lyrion.core.rpc.BrowseCategory
 import io.github.bakker.lyrion.core.rpc.LibraryKind
 import io.github.bakker.lyrion.core.rpc.LmsClient
 import io.github.bakker.lyrion.core.rpc.QueueAction
 import io.github.bakker.lyrion.core.rpc.albumTracks
 import io.github.bakker.lyrion.core.rpc.albums
 import io.github.bakker.lyrion.core.rpc.artists
+import io.github.bakker.lyrion.core.rpc.browse
 import io.github.bakker.lyrion.core.rpc.queueItem
 import io.github.bakker.lyrion.core.rpc.search
+import io.github.bakker.lyrion.core.rpc.workAlbums
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -59,6 +62,33 @@ class LibraryTest {
         assertEquals(LibraryKind.Track, tracks.items[0].kind)
         assertEquals(2, tracks.items[1].trackNumber)
         assertTrue(sent().second.contains("album_id:77"))
+    }
+
+    @Test
+    fun browsesMyMusicCategories() = runTest {
+        reply("""{"count":1,"albums_loop":[{"id":77,"album":"Dummy","artist":"Portishead"}]}""")
+        val random = client.browse(BrowseCategory.RandomReleases)
+        assertEquals("Dummy", random.items.single().title)
+        assertEquals(listOf("albums", "0", "300", "sort:random", "tags:alyj"), sent().second)
+
+        reply("""{"count":1,"artists_loop":[{"id":5,"artist":"Pink Floyd"}]}""")
+        client.browse(BrowseCategory.AlbumArtists)
+        assertTrue(sent().second.contains("role_id:ALBUMARTIST"))
+
+        reply("""{"count":1,"works_loop":[{"work_id":9,"work":"Goldberg Variations","composer":"Bach","composer_id":3,"artwork_track_id":"ab"}]}""")
+        val work = client.browse(BrowseCategory.Works).items.single()
+        assertEquals(LibraryKind.Work, work.kind)
+        assertEquals("Bach", work.subtitle)
+        assertEquals("works", sent().second[0])
+
+        reply("""{"count":0,"albums_loop":[]}""")
+        client.workAlbums(work)
+        val cmd = sent().second
+        assertTrue(cmd.contains("work_id:9") && cmd.contains("composer_id:3"))
+
+        reply("{}")
+        client.queueItem("p", work, QueueAction.Play)
+        assertEquals("p" to listOf("playlistcontrol", "cmd:load", "work_id:9", "composer_id:3"), sent())
     }
 
     @Test

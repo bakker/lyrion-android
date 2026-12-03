@@ -68,7 +68,7 @@ fun NowPlayingScreen(state: UiState, vm: MainViewModel) {
                 title = { Text(status?.playerName ?: "Player", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { TextButton(onClick = vm::closePlayer) { Text("Players") } },
                 actions = {
-                    TextButton(onClick = vm::openLibrary) { Text("Library") }
+                    TextButton(onClick = vm::openLibrary) { Text("My Music") }
                     TextButton(onClick = vm::openQueue) { Text("Queue") }
                     TextButton(onClick = vm::openPlayerSettings) { Text("Settings") }
                     if (status != null) {

@@ -16,7 +16,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
 /** What a library item is; decides what tapping it opens and how it is played. */
-enum class LibraryKind { Artist, Album, Track }
+enum class LibraryKind { Artist, Album, Track, Work }
 
 /** One row in a library list. [artworkId] is a cover/track id for /music/<id>/cover. */
 data class LibraryItem(
@@ -27,6 +27,8 @@ data class LibraryItem(
     val artworkId: String? = null,
     val duration: Double? = null,
     val trackNumber: Int? = null,
+    /** For a work: the composer, which LMS needs with the work id to list its albums. */
+    val composerId: String? = null,
 )
 
 data class LibraryPage(val items: List<LibraryItem>, val total: Int)
@@ -37,6 +39,27 @@ data class SearchResults(
     val tracks: List<LibraryItem>,
 ) {
     val isEmpty get() = artists.isEmpty() && albums.isEmpty() && tracks.isEmpty()
+}
+
+/** The entries of the "My Music" screen, each one LMS query. Needs LMS 9.1+ for the statistics sorts. */
+enum class BrowseCategory(val title: String, val section: Section, internal val command: List<String>, internal val count: Int) {
+    AlbumArtists("Album Artists", Section.Artists, listOf("artists", "role_id:ALBUMARTIST"), 5000),
+    AllArtists("All Artists", Section.Artists, listOf("artists"), 5000),
+    PopularArtists("Popular Artists", Section.Artists, listOf("artists", "sort:popular"), 100),
+    NewArtists("New Artists", Section.Artists, listOf("artists", "sort:new"), 100),
+    RecentlyPlayed("Recently Played", Section.Artists, listOf("artists", "sort:recentlyplayed"), 100),
+    Releases("Releases", Section.Releases, listOf("albums", "sort:album"), 5000),
+    RandomReleases("Random Releases", Section.Releases, listOf("albums", "sort:random"), 300),
+    Compilations("Compilations", Section.Releases, listOf("albums", "compilation:1", "sort:album"), 5000),
+    Works("Works", Section.Releases, listOf("works"), 5000),
+    NewMusic("New Music", Section.Releases, listOf("albums", "sort:new"), 100),
+    PopularAlbums("Popular Albums", Section.Releases, listOf("albums", "sort:popular"), 100),
+    ;
+
+    enum class Section(val title: String) { Artists("Artists"), Releases("By Release") }
+
+    /** Albums show as a cover grid; artists and works as a list. */
+    val showsAlbums: Boolean get() = command.first() == "albums"
 }
 
 /** How to hand an item to a player's queue. */
@@ -64,6 +87,25 @@ suspend fun LmsClient.albums(artistId: String? = null, start: Int = 0, count: In
     return Library.parseAlbums(request(null, *params.toTypedArray()))
 }
 
+/** The items of one "My Music" entry. */
+suspend fun LmsClient.browse(category: BrowseCategory): LibraryPage {
+    val name = category.command.first()
+    val params = mutableListOf<Any>(name, 0, category.count)
+    params.addAll(category.command.drop(1))
+    return when (name) {
+        "albums" -> Library.parseAlbums(request(null, *(params + "tags:alyj").toTypedArray()))
+        "works" -> Library.parseWorks(request(null, *params.toTypedArray()))
+        else -> Library.parseArtists(request(null, *params.toTypedArray()))
+    }
+}
+
+/** The albums a work is on. */
+suspend fun LmsClient.workAlbums(work: LibraryItem): LibraryPage {
+    val params = mutableListOf<Any>("albums", 0, 1000, "tags:alyj", "work_id:${work.id}", "sort:yearalbum")
+    work.composerId?.let { params += "composer_id:$it" }
+    return Library.parseAlbums(request(null, *params.toTypedArray()))
+}
+
 suspend fun LmsClient.albumTracks(albumId: String): LibraryPage =
     Library.parseTracks(request(null, "titles", 0, 1000, "album_id:$albumId", "sort:tracknum", "tags:adtcJ"))
 
@@ -76,8 +118,11 @@ suspend fun LmsClient.queueItem(playerId: String, item: LibraryItem, action: Que
         LibraryKind.Artist -> "artist_id"
         LibraryKind.Album -> "album_id"
         LibraryKind.Track -> "track_id"
+        LibraryKind.Work -> "work_id"
     }
-    request(playerId, "playlistcontrol", "cmd:${action.command}", "$key:${item.id}")
+    val params = mutableListOf<Any>("playlistcontrol", "cmd:${action.command}", "$key:${item.id}")
+    item.composerId?.let { params += "composer_id:$it" }
+    request(playerId, *params.toTypedArray())
 }
 
 object Library {
@@ -116,6 +161,20 @@ object Library {
                 artworkId = t.str("coverid") ?: t.str("artwork_track_id"),
                 duration = t.str("duration")?.toDoubleOrNull(),
                 trackNumber = t.str("tracknum")?.toIntOrNull(),
+            )
+        },
+        total = r.int("count") ?: 0,
+    )
+
+    fun parseWorks(r: JsonObject) = LibraryPage(
+        items = r.loop("works_loop").mapNotNull { w ->
+            LibraryItem(
+                kind = LibraryKind.Work,
+                id = w.str("work_id") ?: return@mapNotNull null,
+                title = w.str("work") ?: "Unknown work",
+                subtitle = w.str("composer"),
+                artworkId = w.str("artwork_track_id"),
+                composerId = w.str("composer_id"),
             )
         },
         total = r.int("count") ?: 0,

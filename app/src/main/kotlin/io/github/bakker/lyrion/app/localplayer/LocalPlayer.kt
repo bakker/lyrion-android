@@ -3,7 +3,7 @@
  *
  * Ported from Squeeze Client (de.maniac103.squeezeclient.service.localplayer),
  * Copyright (c) 2025 Danny Baumann, GPL-3.0-or-later. Changes: no Koin (OkHttp client passed
- * in), volume always applied to the player (no volume-mode preference), network wake mode,
+ * in), LMS volume drives the phone's media volume and only replay gain is applied to the player, network wake mode,
  * music audio attributes, debug event logger removed.
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
@@ -90,16 +90,12 @@ class LocalPlayer(
     val readyForPlayback get() = player.playbackState == Player.STATE_READY
     val isPlaying get() = player.playbackState == Player.STATE_READY && player.playWhenReady
 
-    var volume: Float
-        get() = lastSetVolume ?: 0F
-        set(value) {
-            lastSetVolume = value
-            updatePlayerVolume(true)
-        }
-
-    private var lastSetVolume: Float? = null
-    private var playerInternalVolume = 1F
-    private var currentReplayGain = 1F
+    /**
+     * Replay gain per queued stream, by media id. The LMS volume itself is not applied here: it
+     * drives the phone's media volume (see PhoneVolume), so there is only one volume to manage.
+     */
+    private val replayGains = mutableMapOf<String, Float>()
+    private var nextMediaId = 0L
 
     @UnstableApi
     private val audioProcessor = LocalPlayerAudioProcessor(
@@ -182,7 +178,10 @@ class LocalPlayer(
         replayGain: Float,
         autoStart: Boolean
     ) {
+        val mediaId = "s${nextMediaId++}"
+        replayGains[mediaId] = replayGain
         val mediaItem = MediaItem.Builder()
+            .setMediaId(mediaId)
             .setUri(uri)
             .setMimeType(mimeType)
             .build()
@@ -206,9 +205,8 @@ class LocalPlayer(
         )
         val mediaSource = mediaSourceFactory.createMediaSource(mediaItem)
 
-        currentReplayGain = replayGain
-
         if (player.playbackState == Player.STATE_IDLE) {
+            replayGains.keys.retainAll(setOf(mediaId))
             player.setMediaSource(mediaSource)
             player.prepare()
             player.playWhenReady = autoStart
@@ -269,7 +267,7 @@ class LocalPlayer(
             reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
             reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED
         ) {
-            player.volume = playerInternalVolume * currentReplayGain
+            applyReplayGain()
         }
         if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && readyForPlayback && !paused) {
             onPlaybackAdvancedToNextTrack()
@@ -297,7 +295,7 @@ class LocalPlayer(
                 }
             }
         }
-        updatePlayerVolume(false)
+        applyReplayGain()
         lastPlaybackState = playbackState
     }
 
@@ -306,7 +304,6 @@ class LocalPlayer(
         if (readyForPlayback) {
             onPauseStateChanged(!playWhenReady)
         }
-        updatePlayerVolume(false)
     }
 
     override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
@@ -314,12 +311,14 @@ class LocalPlayer(
         mediaMetadata.title?.let { onMetadataReceived(it, mediaMetadata.artworkUri) }
     }
 
-    /** LMS volume (0..1) and the track's replay gain are applied to the player, not the phone. */
-    @Suppress("UNUSED_PARAMETER")
-    private fun updatePlayerVolume(isSetVolume: Boolean) {
-        val volume = lastSetVolume ?: return
-        playerInternalVolume = volume
-        player.volume = volume * currentReplayGain
+    /** Applies the playing stream's replay gain; streams that have finished are forgotten. */
+    private fun applyReplayGain() {
+        val id = player.currentMediaItem?.mediaId ?: return
+        player.volume = (replayGains[id] ?: 1F).coerceIn(0F, 1F)
+        val queued = (player.currentMediaItemIndex until player.mediaItemCount)
+            .map { player.getMediaItemAt(it).mediaId }
+            .toSet()
+        replayGains.keys.retainAll(queued)
     }
 
     @OptIn(UnstableApi::class)
