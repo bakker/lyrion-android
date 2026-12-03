@@ -258,10 +258,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun issueUrl(report: BugReport, redactor: Redactor): String =
         report.gitHubIssueUrl(BuildConfig.ISSUE_REPO, redactor).first
 
-    /** Called once the user has sent (or shared) a report that included the pending crash. */
+    /** Called once the user has sent or shared a report; the form closes, as after any send. */
     fun reportSent() {
         if (state.value.reportCrash != null) dismissCrash()
         _state.update { it.copy(reportCrash = null) }
+        closeBugReport()
     }
 
     // --- Now playing ---------------------------------------------------------------------

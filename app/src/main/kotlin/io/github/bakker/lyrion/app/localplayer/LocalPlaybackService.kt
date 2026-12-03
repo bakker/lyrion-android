@@ -32,6 +32,7 @@ import io.github.bakker.lyrion.app.LyrionApp
 import io.github.bakker.lyrion.app.R
 import io.github.bakker.lyrion.app.ui.MainActivity
 import io.github.bakker.lyrion.core.rpc.LmsClient
+import io.github.bakker.lyrion.core.rpc.pause
 import io.github.bakker.lyrion.core.rpc.setVolume
 import io.github.bakker.lyrion.core.slimproto.CommandPacket
 import io.github.bakker.lyrion.core.slimproto.PlayerReport
@@ -101,6 +102,7 @@ class LocalPlaybackService : Service() {
             onPlaybackEnded = { streamEnded -> onPlaybackEnded(streamEnded) },
             onPlaybackError = { onPlaybackError() },
             onPauseStateChanged = { paused -> onPauseStateChanged(paused) },
+            onPausedByPhone = { onPausedByPhone() },
             onAudioStreamFlushed = { send { sendStatus(StatusType.AudioFlushed) } },
             onDecoderLoadFinished = { onStreamDownloaded() },
             // STMd goes out when the download finishes (see onStreamDownloaded). Sending it again
@@ -382,6 +384,17 @@ class LocalPlaybackService : Service() {
     private fun onPlaybackAdvancedToNextTrack() = send {
         sendStatus(StatusType.TrackStarted)
         sentTrackStartStatus = true
+    }
+
+    /** Another app took the audio or headphones were unplugged: pause in LMS too. */
+    private fun onPausedByPhone() = send {
+        val client = lms ?: return@send
+        try {
+            client.pause(SlimProtoCodec.playerId(deviceId))
+            AppLog.i(TAG, "Paused: another app is playing, or headphones were unplugged")
+        } catch (e: IOException) {
+            AppLog.w(TAG, "Could not pause in LMS: ${e.message}")
+        }
     }
 
     private fun onPauseStateChanged(paused: Boolean) = send {
