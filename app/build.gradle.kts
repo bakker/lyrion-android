@@ -12,12 +12,13 @@ val keystorePath: String? = System.getenv("SIGNING_KEYSTORE_PATH")
 
 android {
     namespace = "io.github.bakker.lyrion.app"
-    compileSdk = 36
+    compileSdk = 37
+    compileSdkMinor = 2
 
     defaultConfig {
         applicationId = "io.github.bakker.lyrion"
         minSdk = 26
-        targetSdk = 36
+        targetSdk = 37
         versionCode = appVersionCode
         versionName = appVersionName
         buildConfigField("String", "ISSUE_REPO", "\"bakker/Lyrion-android\"")
