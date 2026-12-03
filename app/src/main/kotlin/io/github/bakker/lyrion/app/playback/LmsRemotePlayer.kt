@@ -58,6 +58,18 @@ class LmsRemotePlayer(
     private var status: PlayerStatus? = null
     private var currentIndex = 0
 
+    /**
+     * True when the controlled player is this phone's own local player. Its LMS volume is the
+     * phone's media volume, so the session then shows as local playback without a separate
+     * ("cast") volume.
+     */
+    var isPhonePlayer = false
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidateState()
+        }
+
     /** Called on the main thread with the latest poll result. */
     fun update(client: LmsClient?, playerId: String?, status: PlayerStatus?) {
         this.client = client
@@ -105,7 +117,7 @@ class LmsRemotePlayer(
         }
         currentIndex = if (hasPrevious) 1 else 0
 
-        val volumeControl = !s.volumeFixed
+        val volumeControl = !s.volumeFixed && !isPhonePlayer
         val commands = Player.Commands.Builder()
             .addAll(
                 Player.COMMAND_PLAY_PAUSE,
@@ -135,11 +147,15 @@ class LmsRemotePlayer(
             .setContentPositionMs(
                 if (playing) PositionSupplier.getExtrapolating(positionMs, 1f) else PositionSupplier.getConstant(positionMs),
             )
-            .setDeviceInfo(
-                DeviceInfo.Builder(DeviceInfo.PLAYBACK_TYPE_REMOTE).setMinVolume(0).setMaxVolume(100).build(),
-            )
-            .setDeviceVolume(s.volume.coerceIn(0, 100))
-            .setIsDeviceMuted(s.isMuted)
+            .apply {
+                if (!isPhonePlayer) {
+                    setDeviceInfo(
+                        DeviceInfo.Builder(DeviceInfo.PLAYBACK_TYPE_REMOTE).setMinVolume(0).setMaxVolume(100).build(),
+                    )
+                    setDeviceVolume(s.volume.coerceIn(0, 100))
+                    setIsDeviceMuted(s.isMuted)
+                }
+            }
             .build()
     }
 

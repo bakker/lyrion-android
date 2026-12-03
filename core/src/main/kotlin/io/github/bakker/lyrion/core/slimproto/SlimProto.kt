@@ -31,7 +31,14 @@ import okio.source
 /** Commands LMS sends to a player over SlimProto (TCP 3483). */
 sealed class CommandPacket {
     data class AudioEnable(val spdifEnable: Boolean, val dacEnable: Boolean) : CommandPacket()
-    data class AudioGain(val digitalVolume: Boolean, val preamp: Int, val left: Float, val right: Float) : CommandPacket()
+    /** [volume] is the LMS volume (0..100) the gain was made from; 0 also means muted. */
+    data class AudioGain(
+        val digitalVolume: Boolean,
+        val preamp: Int,
+        val left: Float,
+        val right: Float,
+        val volume: Int = 0,
+    ) : CommandPacket()
     data object Continue : CommandPacket()
 
     data class StreamStart(
@@ -182,13 +189,43 @@ object SlimProtoCodec {
 
     private fun parseAudioGain(buffer: ByteBuffer): CommandPacket.AudioGain {
         require(buffer.remaining() == 18 || buffer.remaining() == 22) { "Unexpected audg length ${buffer.remaining()}" }
-        val oldLeft = buffer.getInt().toFloat() / 128F
-        val oldRight = buffer.getInt().toFloat() / 128F
+        val rawLeft = buffer.getInt()
+        val rawRight = buffer.getInt()
         val dvc = buffer.get() != 0.toByte()
         val preamp = buffer.get().toInt() and 0xFF
-        // The new-style 16.16 gains that follow are logarithmic; the old linear 0..128 values suit us.
-        return CommandPacket.AudioGain(dvc, preamp, oldLeft, oldRight)
+        // The new-style 16.16 gains that follow are logarithmic; the old 0..128 values suit us.
+        return CommandPacket.AudioGain(
+            dvc,
+            preamp,
+            rawLeft.toFloat() / 128F,
+            rawRight.toFloat() / 128F,
+            volumeFromOldGain(maxOf(rawLeft, rawRight)),
+        )
     }
+
+    /**
+     * LMS makes the old-style gain from its 0..100 volume with a fixed table
+     * (Slim::Player::Squeezebox2::volume). This maps it back; a few low gains are shared by
+     * neighbouring volumes, which then come back as the lowest of them.
+     */
+    fun volumeFromOldGain(gain: Int): Int {
+        if (gain <= 0) return 0
+        val index = OLD_GAIN_TABLE.indexOfFirst { it >= gain }
+        return if (index < 0) 100 else index.coerceAtLeast(1)
+    }
+
+    private val OLD_GAIN_TABLE = intArrayOf(
+        0, 1, 1, 1, 2, 2, 2, 3, 3, 4,
+        5, 5, 6, 6, 7, 8, 9, 9, 10, 11,
+        12, 13, 14, 15, 16, 16, 17, 18, 19, 20,
+        22, 23, 24, 25, 26, 27, 28, 29, 30, 32,
+        33, 34, 35, 37, 38, 39, 40, 42, 43, 44,
+        46, 47, 48, 50, 51, 53, 54, 56, 57, 59,
+        60, 61, 63, 65, 66, 68, 69, 71, 72, 74,
+        75, 77, 79, 80, 82, 84, 85, 87, 89, 90,
+        92, 94, 96, 97, 99, 101, 103, 104, 106, 108, 110,
+        112, 113, 115, 117, 119, 121, 123, 125, 127, 128,
+    )
 
     private fun parseSetting(buffer: ByteBuffer): CommandPacket {
         require(buffer.hasRemaining())
@@ -316,8 +353,10 @@ class SlimProtoConnection private constructor(private val socket: Socket) : Clos
         @Throws(IOException::class)
         suspend fun open(host: String, port: Int = PORT): SlimProtoConnection = withContext(Dispatchers.IO) {
             val socket = Socket()
-            // LMS sends something at least every 5 s; a slightly longer timeout detects a dead link.
-            socket.soTimeout = 6_000
+            // LMS asks for status every few seconds, but mobile data and VPNs can stall for a while
+            // without the link being dead. A short timeout made the player reconnect mid-track.
+            socket.soTimeout = 30_000
+            socket.keepAlive = true
             socket.connect(InetSocketAddress(host, port), 3_000)
             SlimProtoConnection(socket)
         }

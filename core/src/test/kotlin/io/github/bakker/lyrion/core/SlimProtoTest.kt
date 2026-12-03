@@ -80,12 +80,22 @@ class SlimProtoTest {
     }
 
     @Test
+    fun mapsOldGainBackToVolume() {
+        assertEquals(0, SlimProtoCodec.volumeFromOldGain(0))
+        assertEquals(1, SlimProtoCodec.volumeFromOldGain(1))
+        assertEquals(50, SlimProtoCodec.volumeFromOldGain(46))
+        assertEquals(60, SlimProtoCodec.volumeFromOldGain(60))
+        assertEquals(100, SlimProtoCodec.volumeFromOldGain(128))
+    }
+
+    @Test
     fun parsesGainAndSettings() {
         val audg = ByteBuffer.allocate(4 + 18).apply {
             put("audg".toByteArray()); putInt(64); putInt(128); put(1); put(255.toByte()); putInt(0); putInt(0)
         }.array()
         val gain = SlimProtoCodec.parse(audg, "h") as CommandPacket.AudioGain
         assertEquals(0.5F, gain.left); assertEquals(1F, gain.right); assertEquals(255, gain.preamp)
+        assertEquals(100, gain.volume)
 
         assertEquals(CommandPacket.TriggerGetSetting(SettingType.PlayerName), SlimProtoCodec.parse("setd".toByteArray() + byteArrayOf(0), "h"))
         val set = SlimProtoCodec.parse("setd".toByteArray() + byteArrayOf(0) + "Phone\u0000".toByteArray(), "h")

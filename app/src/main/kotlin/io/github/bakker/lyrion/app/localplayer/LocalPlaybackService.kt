@@ -31,6 +31,8 @@ import io.github.bakker.lyrion.app.AppLog
 import io.github.bakker.lyrion.app.LyrionApp
 import io.github.bakker.lyrion.app.R
 import io.github.bakker.lyrion.app.ui.MainActivity
+import io.github.bakker.lyrion.core.rpc.LmsClient
+import io.github.bakker.lyrion.core.rpc.setVolume
 import io.github.bakker.lyrion.core.slimproto.CommandPacket
 import io.github.bakker.lyrion.core.slimproto.PlayerReport
 import io.github.bakker.lyrion.core.slimproto.SettingType
@@ -54,6 +56,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.Response
@@ -78,6 +81,14 @@ class LocalPlaybackService : Service() {
 
     private var sentTrackStartStatus = false
     private var sentBufferReady = false
+    /** STMd tells LMS to send the next track; once per stream, as early as possible. */
+    private var sentDecoderReady = false
+
+    private lateinit var phoneVolume: PhoneVolume
+    private var lms: LmsClient? = null
+    /** After (re)connecting, the phone's volume wins over the one LMS remembers. */
+    private var takePhoneVolume = true
+    private val volumeToLms = MutableStateFlow<Int?>(null)
 
     override fun onCreate() {
         super.onCreate()
@@ -91,12 +102,29 @@ class LocalPlaybackService : Service() {
             onPlaybackError = { onPlaybackError() },
             onPauseStateChanged = { paused -> onPauseStateChanged(paused) },
             onAudioStreamFlushed = { send { sendStatus(StatusType.AudioFlushed) } },
-            onDecoderLoadFinished = { send { write(SlimProtoCodec.disconnect()) } },
-            onDecodingFinished = { send { sendStatus(StatusType.DecoderUnderrun) } },
+            onDecoderLoadFinished = { onStreamDownloaded() },
+            // STMd goes out when the download finishes (see onStreamDownloaded). Sending it again
+            // at the decoder's end of stream would arrive after LMS already sent the next track
+            // and make it start streaming the one after that.
+            onDecodingFinished = {},
             onHeadersReceived = { resp -> onHeadersReceived(resp) },
             onMetadataReceived = { title, artworkUri -> onMetadataReceived(title, artworkUri) },
         )
         startupTimestampNanos = System.nanoTime()
+        phoneVolume = PhoneVolume(this) { volume -> volumeToLms.value = volume }
+        phoneVolume.start()
+        scope.launch {
+            // Holding a volume key fires many changes; only the latest one needs to reach LMS.
+            volumeToLms.filterNotNull().debounce(150.milliseconds).collectLatest { volume ->
+                val client = lms ?: return@collectLatest
+                try {
+                    client.setVolume(SlimProtoCodec.playerId(deviceId), volume)
+                } catch (e: IOException) {
+                    AppLog.w(TAG, "Could not send the phone's volume to LMS: ${e.message}")
+                }
+                volumeToLms.compareAndSet(volume, null)
+            }
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -105,7 +133,9 @@ class LocalPlaybackService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Must go to the foreground right away when started with startForegroundService().
         updateForegroundNotification(stateFlow.value)
-        val host = app.settings.server?.host
+        val server = app.settings.server
+        val host = server?.host
+        lms = server?.let { LmsClient(it) }
         if (host == null) {
             AppLog.w(TAG, "No server configured; local player not started")
             stopSelf()
@@ -133,6 +163,7 @@ class LocalPlaybackService : Service() {
             runCatching { conn?.write(SlimProtoCodec.bye()) }
             conn?.close()
         }
+        phoneVolume.stop()
         player.release()
         scope.cancel()
         super.onDestroy()
@@ -153,6 +184,7 @@ class LocalPlaybackService : Service() {
                 continue
             }
             connection = conn
+            takePhoneVolume = true
             try {
                 conn.write(SlimProtoCodec.hello(deviceId, reconnect, CAPABILITIES))
                 AppLog.i(TAG, "Connected to $host as ${SlimProtoCodec.playerId(deviceId)}")
@@ -227,13 +259,14 @@ class LocalPlaybackService : Service() {
         when (command) {
             is CommandPacket.AudioEnable -> Unit
 
-            is CommandPacket.AudioGain -> player.volume = ((command.left + command.right) / 2).coerceIn(0f, 1f)
+            is CommandPacket.AudioGain -> onAudioGain(command.volume)
 
             is CommandPacket.Continue -> if (player.readyForPlaybackOrBuffering) player.paused = false
 
             is CommandPacket.StreamStart -> {
                 sendStatus(StatusType.Connecting)
                 sentTrackStartStatus = false // a new strm-s needs a new STMs
+                sentDecoderReady = false
                 sentBufferReady = command.autoStart
                 player.play(
                     Uri.parse(command.uri),
@@ -286,6 +319,18 @@ class LocalPlaybackService : Service() {
         }
     }
 
+    /** LMS volume changes move the phone's media volume; see [PhoneVolume]. */
+    private fun onAudioGain(volume: Int) {
+        if (takePhoneVolume) {
+            takePhoneVolume = false
+            phoneVolume.markCurrentAsSeen()
+            val phone = phoneVolume.lmsVolume
+            if (phone != volume) volumeToLms.value = phone
+            return
+        }
+        phoneVolume.applyLmsVolume(volume)
+    }
+
     private fun playerName(): String = app.settings.localPlayerName?.trim('\u0000') ?: defaultName()
 
     // --- Player callbacks --------------------------------------------------------------------
@@ -302,6 +347,22 @@ class LocalPlaybackService : Service() {
     private fun onMetadataReceived(title: CharSequence, artworkUri: Uri?) = send {
         write(SlimProtoCodec.metadata(title, artworkUri?.toString()))
         if (player.readyForPlaybackOrBuffering) stateFlow.value = State.Playing(title, player.paused)
+    }
+
+    /**
+     * The whole stream is downloaded. Like squeezelite, which decodes into a large buffer, report
+     * the decoder as done now: LMS only streams the next track after STMd, and ExoPlayer needs
+     * it well before this one ends to play the two without a gap.
+     */
+    private fun onStreamDownloaded() = send {
+        write(SlimProtoCodec.disconnect())
+        sendDecoderReadyNow()
+    }
+
+    private suspend fun sendDecoderReadyNow() {
+        if (sentDecoderReady) return
+        sentDecoderReady = true
+        sendStatus(StatusType.DecoderUnderrun)
     }
 
     private fun onPlaybackReady(buffering: Boolean) = send {
@@ -333,7 +394,7 @@ class LocalPlaybackService : Service() {
         sentTrackStartStatus = false
         sentBufferReady = false
         if (streamEnded) {
-            sendStatus(StatusType.DecoderUnderrun)
+            sendDecoderReadyNow()
             sendStatus(StatusType.AudioUnderrun)
         }
     }
