@@ -28,6 +28,7 @@ import io.github.bakker.lyrion.core.rpc.pause
 import io.github.bakker.lyrion.core.rpc.playerStatus
 import io.github.bakker.lyrion.core.rpc.playerStatusUpdates
 import io.github.bakker.lyrion.core.rpc.resume
+import io.github.bakker.lyrion.core.slimproto.SlimProtoCodec
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -120,6 +121,8 @@ class PlaybackService : MediaSessionService() {
             if (user.isNullOrEmpty()) emptyMap()
             else mapOf("Authorization" to okhttp3.Credentials.basic(user, newTarget.config.password.orEmpty())),
         )
+        player.isPhonePlayer = newTarget != null &&
+            newTarget.playerId.equals(SlimProtoCodec.playerId(app.settings.deviceId), ignoreCase = true)
         player.update(client, newTarget?.playerId, null)
     }
 
