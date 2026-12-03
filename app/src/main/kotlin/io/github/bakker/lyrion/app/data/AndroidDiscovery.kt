@@ -18,14 +18,21 @@ import io.github.bakker.lyrion.core.discovery.DiscoveredServer
 import io.github.bakker.lyrion.core.discovery.ServerDiscovery
 import java.net.Inet4Address
 import java.net.InetAddress
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 
 /**
- * Runs LMS discovery on every local (Wi-Fi or Ethernet) network.
+ * Runs LMS discovery on the default route and on every local (Wi-Fi or Ethernet) network at once.
  *
- * While a VPN such as Tailscale is up, Android routes 255.255.255.255 into the VPN and refuses the
- * send (EPERM, issue #7). So for each local network we bind the socket to that network and send to
- * its subnet broadcast address (for example 192.168.1.255) as well as 255.255.255.255.
- * Discovery cannot cross the VPN itself: away from home, enter the server address by hand.
+ * Default route: an unbound socket sending to 255.255.255.255, like lms-material does. With
+ * Tailscale up this goes into the VPN, and that is how a server is found over Tailscale when the
+ * phone is away from home. On some networks Android refuses this send (EPERM, issue #7), which is
+ * logged and otherwise ignored.
+ *
+ * Local networks: the socket is bound to that network and sends to its subnet broadcast address
+ * (for example 192.168.1.255) as well as 255.255.255.255, so the home LAN is found even when the
+ * default-route send is refused.
  */
 class AndroidDiscovery(private val context: Context) {
     suspend fun discover(): List<DiscoveredServer> {
@@ -34,20 +41,26 @@ class AndroidDiscovery(private val context: Context) {
         lock.acquire()
         try {
             val networks = localNetworks()
-            if (networks.isEmpty()) {
-                AppLog.i(TAG, "No Wi-Fi or Ethernet network; trying the default route")
-                return ServerDiscovery(onSendError = ::logSendError).discover()
+            AppLog.i(TAG, "Searching on the default route and ${networks.size} local network(s)")
+            val results = coroutineScope {
+                val viaDefault = async {
+                    ServerDiscovery(onSendError = ::logSendError).discover()
+                }
+                val viaLocal = networks.map { (network, targets) ->
+                    async {
+                        ServerDiscovery(
+                            targets = targets,
+                            configureSocket = { network.bindSocket(it) },
+                            onSendError = ::logSendError,
+                        ).discover()
+                    }
+                }
+                // Local answers first: at home the LAN address beats the VPN address of the same server.
+                (viaLocal + viaDefault).awaitAll()
             }
             val found = linkedMapOf<String, DiscoveredServer>()
-            for ((network, targets) in networks) {
-                AppLog.i(TAG, "Searching on ${targets.size} address(es) of a local network")
-                val servers = ServerDiscovery(
-                    targets = targets,
-                    configureSocket = { network.bindSocket(it) },
-                    onSendError = ::logSendError,
-                ).discover()
-                servers.forEach { found[it.uuid ?: "${it.host}:${it.httpPort}"] = it }
-            }
+            results.flatten().forEach { found.putIfAbsent(it.uuid ?: "${it.host}:${it.httpPort}", it) }
+            AppLog.i(TAG, "Found ${found.size} server(s)")
             return found.values.toList()
         } finally {
             lock.release()
