@@ -24,9 +24,11 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /**
- * Serves album covers to Android Auto, which only loads browse artwork from content:// URIs.
+ * Serves album covers to Android Auto, which only loads artwork from content:// URIs: browse
+ * items, and the now-playing cover on its media card.
  *
- * Only LMS cover ids are accepted (content://<authority>/cover/<id>); the image is fetched from
+ * Only LMS cover ids are accepted (content://<authority>/cover/<id>, or .../cover/<id>/<size>
+ * with size [SMALL] or [LARGE]); the image is fetched from
  * the configured server with its login and cached, so other apps can't use this as a proxy.
  */
 class ArtworkProvider : ContentProvider() {
@@ -40,6 +42,8 @@ class ArtworkProvider : ContentProvider() {
         val segments = uri.pathSegments
         val id = segments.getOrNull(1)
         if (segments.firstOrNull() != "cover" || id == null || !COVER_ID.matches(id)) throw FileNotFoundException(uri.toString())
+        val size = segments.getOrNull(2)?.toIntOrNull() ?: SMALL
+        if (size != SMALL && size != LARGE) throw FileNotFoundException(uri.toString())
         val context = context ?: throw FileNotFoundException(uri.toString())
         val app = context.applicationContext as LyrionApp
         val saved = app.settings.server ?: throw FileNotFoundException("No server")
@@ -51,16 +55,17 @@ class ArtworkProvider : ContentProvider() {
         }
 
         val dir = File(context.cacheDir, "car-artwork").apply { mkdirs() }
-        val file = File(dir, "$id.jpg")
+        val name = if (size == SMALL) id else "$id-$size"
+        val file = File(dir, "$name.jpg")
         if (!file.exists() || System.currentTimeMillis() - file.lastModified() > MAX_AGE_MS) {
-            val request = Request.Builder().url(Library.coverUrl(config, id, SIZE)).apply {
+            val request = Request.Builder().url(Library.coverUrl(config, id, size)).apply {
                 val user = config.username
                 if (!user.isNullOrEmpty()) header("Authorization", Credentials.basic(user, config.password.orEmpty()))
             }.build()
             try {
                 http.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) throw FileNotFoundException("HTTP ${response.code}")
-                    val tmp = File(dir, "$id.tmp")
+                    val tmp = File(dir, "$name.tmp")
                     tmp.outputStream().use { out -> response.body.byteStream().copyTo(out) }
                     tmp.renameTo(file)
                 }
@@ -78,12 +83,17 @@ class ArtworkProvider : ContentProvider() {
     override fun update(uri: Uri, v: ContentValues?, s: String?, a: Array<String>?) = 0
 
     companion object {
-        private const val SIZE = 300
+        /** Browse grids and lists. */
+        const val SMALL = 300
+        /** The now-playing cover, shown much larger. */
+        const val LARGE = 600
         private const val MAX_AGE_MS = 7L * 24 * 3600 * 1000
         /** LMS cover ids are hex or numeric, sometimes with a dash. */
         private val COVER_ID = Regex("[A-Za-z0-9-]{1,64}")
 
-        fun uri(authority: String, coverId: String): Uri =
-            Uri.Builder().scheme("content").authority(authority).appendPath("cover").appendPath(coverId).build()
+        fun uri(authority: String, coverId: String, size: Int = SMALL): Uri =
+            Uri.Builder().scheme("content").authority(authority).appendPath("cover").appendPath(coverId).apply {
+                if (size != SMALL) appendPath(size.toString())
+            }.build()
     }
 }
