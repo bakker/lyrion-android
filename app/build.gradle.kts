@@ -3,12 +3,16 @@ plugins {
     alias(libs.plugins.compose.compiler)
 }
 
-// Version comes from the release tag in CI (see .github/workflows/release.yml).
-val appVersionName = providers.gradleProperty("appVersionName").getOrElse("0.1.0-dev")
-val appVersionCode = providers.gradleProperty("appVersionCode").map { it.toInt() }.getOrElse(1)
-
 // Build identity for bug reports: the GitHub Actions run number and commit, empty for local builds.
 val ciRunNumber: String = System.getenv("GITHUB_RUN_NUMBER").orEmpty()
+
+// Version comes from the release tag in CI (see .github/workflows/release.yml).
+val appVersionName = providers.gradleProperty("appVersionName").getOrElse("0.1.0-dev")
+// Every CI build gets a higher version code than the one before, so Android, and Android Auto
+// (which remembers per package and version whether it accepts an app), see each nightly as a
+// new version. Local builds stay at 1.
+val appVersionCode = providers.gradleProperty("appVersionCode").map { it.toInt() }
+    .getOrElse(ciRunNumber.toIntOrNull() ?: 1)
 val ciCommit: String = System.getenv("GITHUB_SHA").orEmpty()
 val isPrerelease = appVersionName.contains('-')
 // Pre-release and nightly builds carry the run and short commit, e.g. 0.1.0-dev+57.ab12cd3.

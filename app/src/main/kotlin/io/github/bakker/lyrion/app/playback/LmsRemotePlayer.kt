@@ -53,6 +53,8 @@ class LmsRemotePlayer(
     private val refreshNow: suspend () -> Unit,
     /** Plays a browse item chosen in Android Auto or another media browser, by its media id. */
     private val playMediaId: suspend (String) -> Unit,
+    /** The artwork provider's authority, for now-playing covers that Android Auto can load. */
+    private val artworkAuthority: String,
 ) : SimpleBasePlayer(Looper.getMainLooper()) {
 
     private var client: LmsClient? = null
@@ -80,6 +82,16 @@ class LmsRemotePlayer(
         invalidateState()
     }
 
+    /**
+     * Album covers go out as content:// URIs from [ArtworkProvider]: Android Auto's media card
+     * (next to the map) loads artwork only from those, not from an http URL on the LMS server.
+     * Other artwork (internet radio, for example) stays a server URL.
+     */
+    private fun artworkUri(lms: LmsClient, s: PlayerStatus): Uri? {
+        s.currentTrack?.coverId?.let { return ArtworkProvider.uri(artworkAuthority, it, ArtworkProvider.LARGE) }
+        return PlayerControl.artworkUrl(lms.config, s)?.let(Uri::parse)
+    }
+
     val isLmsPlaying: Boolean get() = status?.mode == PlayMode.Play
 
     override fun getState(): State {
@@ -100,9 +112,12 @@ class LmsRemotePlayer(
         val metadata = MediaMetadata.Builder()
             .setTitle(track.title)
             .setDisplayTitle(track.title)
+            // With a display title set, Android Auto takes its second line from the display
+            // subtitle, not the artist: without this its media card shows the title only.
+            .setSubtitle(track.artist)
             .setArtist(track.artist)
             .setAlbumTitle(track.album)
-            .setArtworkUri(PlayerControl.artworkUrl(lms.config, s)?.let(Uri::parse))
+            .setArtworkUri(artworkUri(lms, s))
             .build()
         val queueIndex = s.queueIndex ?: 0
         val current = MediaItemData.Builder("q$queueIndex")

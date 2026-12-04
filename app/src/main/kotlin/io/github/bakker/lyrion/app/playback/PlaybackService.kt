@@ -14,6 +14,7 @@ import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSourceBitmapLoader
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.common.MediaItem
 import androidx.media3.session.LibraryResult
@@ -81,7 +82,7 @@ class PlaybackService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
         app = application as LyrionApp
-        player = LmsRemotePlayer(scope, ::fetchStatus, ::playMediaId)
+        player = LmsRemotePlayer(scope, ::fetchStatus, ::playMediaId, "$packageName.artwork")
         carLibrary = CarLibrary("$packageName.artwork")
         // Android Auto can start the service without the app having run; follow the last player.
         if (app.playback.target.value == null) {
@@ -105,8 +106,11 @@ class PlaybackService : MediaLibraryService() {
         )
         session = MediaLibrarySession.Builder(this, player, LibraryCallback())
             .setSessionActivity(openApp)
-            // Artwork comes from LMS, which may need the server's login.
-            .setBitmapLoader(DataSourceBitmapLoader.Builder(this).setDataSourceFactory(httpFactory).build())
+            // Artwork comes from LMS, which may need the server's login, or from our own
+            // ArtworkProvider (content://), which the plain http factory can't open.
+            .setBitmapLoader(
+                DataSourceBitmapLoader.Builder(this).setDataSourceFactory(DefaultDataSource.Factory(this, httpFactory)).build(),
+            )
             .build()
         addSession(session)
         callMonitor = CallMonitor(this, ::onInCallChanged)
