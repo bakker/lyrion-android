@@ -65,6 +65,7 @@ import io.github.bakker.lyrion.app.BuildConfig
 import io.github.bakker.lyrion.core.model.Player
 import io.github.bakker.lyrion.app.remote.RemoteMode
 import io.github.bakker.lyrion.core.model.ServerConfig
+import io.github.bakker.lyrion.core.stream.NetworkProfile
 
 @Composable
 private fun CrashBanner(state: UiState, vm: MainViewModel) {
@@ -435,6 +436,14 @@ fun SettingsScreen(
                 },
                 trailingContent = { Switch(checked = state.localPlayerEnabled, onCheckedChange = changeLocalPlayer) },
             )
+            if (state.developerOptions && state.simulatedNetwork != NetworkProfile.Off) {
+                Text(
+                    "Simulating a poor network (developer options).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Text(
                 "Phone calls",
@@ -469,6 +478,9 @@ fun SettingsScreen(
             TextButton(onClick = openAppSettings, modifier = Modifier.padding(horizontal = 8.dp)) {
                 Text("Open app settings")
             }
+            DeveloperSection(state, vm)
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            VersionRow(vm)
         }
     }
 }

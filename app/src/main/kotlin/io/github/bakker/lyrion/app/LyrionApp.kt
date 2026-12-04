@@ -20,6 +20,8 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import io.github.bakker.lyrion.core.diagnostics.CrashStore
 import io.github.bakker.lyrion.core.diagnostics.LogBuffer
+import io.github.bakker.lyrion.core.stream.NetworkProfile
+import io.github.bakker.lyrion.core.stream.NetworkSimulator
 
 /** App-wide log: lines go to logcat and to an in-memory buffer that feeds bug reports. */
 object AppLog {
@@ -42,11 +44,21 @@ object AppLog {
 }
 
 class LyrionApp : Application() {
+    /** Applies the saved simulation; it only runs while developer options are on. */
+    fun applyNetworkSimulation() {
+        val on = settings.developerOptions
+        networkSimulator.profile = if (on) settings.simulatedNetwork else NetworkProfile.Off
+        networkSimulator.dropPeriodically(if (on && settings.simulatedDrops) 120 else null)
+    }
+
     lateinit var settings: SettingsStore
         private set
     lateinit var crashStore: CrashStore
         private set
     val playback = PlaybackHub()
+
+    /** Developer option: pretend the network is bad, to test playback on a good one. */
+    val networkSimulator = NetworkSimulator()
 
     /** Direct or through the built-in Tailscale: the address every connection to the server uses. */
     lateinit var remote: RemoteAccess
@@ -56,6 +68,7 @@ class LyrionApp : Application() {
     override fun onCreate() {
         super.onCreate()
         settings = SettingsStore(this)
+        applyNetworkSimulation()
         crashStore = CrashStore(filesDir.resolve("crash")).also { it.install(AppLog.buffer) }
         AppLog.i("App", "Started ${BuildConfig.VERSION_NAME} (${BuildConfig.BUILD_TYPE})")
         remote = RemoteAccess(this, settings)
