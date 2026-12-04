@@ -31,6 +31,7 @@ import io.github.bakker.lyrion.core.model.ServerConfig
 import io.github.bakker.lyrion.core.model.PlayerStatus
 import io.github.bakker.lyrion.core.model.ServerStatus
 import io.github.bakker.lyrion.core.rpc.LmsClient
+import io.github.bakker.lyrion.core.rpc.WebSettings
 import io.github.bakker.lyrion.core.rpc.LmsException
 import io.github.bakker.lyrion.core.rpc.PlayerControl
 import io.github.bakker.lyrion.core.rpc.BrowseCategory
@@ -135,7 +136,17 @@ enum class RepeatState(val label: String) {
     DontStopTheMusic("Don't Stop The Music"),
 }
 
-data class WebSettingsPage(val url: String, val title: String, val returnTo: Screen)
+/**
+ * One of LMS's own settings pages shown in the app: [url] through the Material Skin plugin, as
+ * lms-material does, and [fallbackUrl] (Classic skin) for servers without that plugin.
+ */
+data class WebSettingsPage(
+    val url: String,
+    val fallbackUrl: String,
+    val title: String,
+    val returnTo: Screen,
+    val isPlayer: Boolean,
+)
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as LyrionApp
@@ -531,10 +542,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Opens LMS's own settings pages: the player's when [playerId] is set, else the server's. */
     fun openWebSettings(playerId: String?) {
         val cfg = state.value.server ?: return
-        val url = cfg.baseUrl + "settings/index.html" +
-            (playerId?.let { "?playerid=" + java.net.URLEncoder.encode(it, "UTF-8") } ?: "")
+        val (url, fallback) = WebSettings.urls(cfg, playerId)
         val title = if (playerId != null) "Extra player settings" else "Server settings"
-        _state.update { it.copy(webSettings = WebSettingsPage(url, title, it.screen), screen = Screen.WebSettings) }
+        _state.update {
+            it.copy(
+                webSettings = WebSettingsPage(url, fallback, title, it.screen, isPlayer = playerId != null),
+                screen = Screen.WebSettings,
+            )
+        }
     }
 
     fun closeWebSettings() {
