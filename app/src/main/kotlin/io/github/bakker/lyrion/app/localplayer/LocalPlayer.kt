@@ -23,6 +23,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Timeline
 import androidx.media3.common.Player
 import androidx.media3.common.audio.AudioProcessorChain
 import androidx.media3.common.util.UnstableApi
@@ -44,6 +45,10 @@ import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.exoplayer.source.ProgressiveMediaExtractor
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.extractor.DefaultExtractorsFactory
+import io.github.bakker.lyrion.core.stream.NetworkSimulator
+import io.github.bakker.lyrion.core.stream.StreamDownload
+import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.DurationUnit
@@ -60,13 +65,25 @@ class LocalPlayer(
     private val onPlaybackError: () -> Unit = {},
     /** The phone paused playback by itself: another app took the audio, or headphones were unplugged. */
     private val onPausedByPhone: () -> Unit = {},
+    /** ExoPlayer read a whole direct stream (one not kept in storage). */
     private val onDecoderLoadFinished: () -> Unit = {},
+    /** A stream kept in storage is fully downloaded: the phone has the whole track. */
+    private val onStreamDownloaded: () -> Unit = {},
     onDecodingFinished: () -> Unit = {},
     onAudioStreamFlushed: () -> Unit = {},
     private val onHeadersReceived: (response: Response) -> Unit = {},
     private val onMetadataReceived: (title: CharSequence, artworkUri: Uri?) -> Unit = { _, _ -> },
     private val httpClient: OkHttpClient = OkHttpClient(),
+    /** Developer tool: makes the network slow or unreliable on purpose. */
+    private val networkSimulator: NetworkSimulator? = null,
 ) : Player.Listener {
+    /** Where streams are kept while they play; emptied on start, since nothing in it can be resumed. */
+    private val streamDir = File(context.cacheDir, "streams").apply { deleteRecursively() }
+
+    /** Streams kept in storage, by media id. */
+    private val downloads = mutableMapOf<String, StreamDownload>()
+    private val downloadedBytes = AtomicLong()
+    private lateinit var streamClient: OkHttpClient
     private val dataSourceFactory: HttpDataSource.Factory
     private val player: ExoPlayer
     private var lastPlaybackState = Player.STATE_IDLE
@@ -85,7 +102,7 @@ class LocalPlayer(
 
     val totalTransferredBytes
         @OptIn(UnstableApi::class)
-        get() = transferListener.totalBytesTransferred
+        get() = transferListener.totalBytesTransferred + downloadedBytes.get()
 
     val readyForPlaybackOrBuffering get() =
         player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING
@@ -117,12 +134,14 @@ class LocalPlayer(
     @OptIn(UnstableApi::class)
     private fun initDataSourceFactory(): HttpDataSource.Factory {
         val client = httpClient.newBuilder()
+            .apply { networkSimulator?.let { addInterceptor(it.interceptor) } }
             .addInterceptor { chain ->
                 val response = chain.proceed(chain.request())
                 onHeadersReceived(response)
                 response
             }
             .build()
+        streamClient = client
 
         transferListener = NetworkTransferListener()
         return OkHttpDataSource.Factory(client)
@@ -169,19 +188,33 @@ class LocalPlayer(
                 loadEventInfo: LoadEventInfo,
                 mediaLoadData: MediaLoadData
             ) {
-                onDecoderLoadFinished()
+                // A stored stream reports its end when the download finishes, which is much
+                // earlier; ExoPlayer reaching the end of the file later says nothing new.
+                val mediaId = eventTime.timeline.takeIf { !it.isEmpty }
+                    ?.getWindow(eventTime.windowIndex, Timeline.Window())
+                    ?.mediaItem?.mediaId
+                if (mediaId == null || mediaId !in spooledIds) onDecoderLoadFinished()
             }
         })
         return player
     }
 
+    /** Media ids of streams kept in storage; read on ExoPlayer's playback thread. */
+    private val spooledIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /**
+     * Plays a stream. With [keepInStorage], the stream is downloaded in full to storage at once, as
+     * fast as the network allows, and played from there: a network gap is only heard once playback
+     * catches up with the download. Direct streams from the internet (radio) are played as before.
+     */
     @OptIn(UnstableApi::class)
     fun play(
         uri: Uri,
         mimeType: String?,
         headers: Map<String, String>,
         replayGain: Float,
-        autoStart: Boolean
+        autoStart: Boolean,
+        keepInStorage: Boolean = false,
     ) {
         val mediaId = "s${nextMediaId++}"
         replayGains[mediaId] = replayGain
@@ -190,10 +223,30 @@ class LocalPlayer(
             .setUri(uri)
             .setMimeType(mimeType)
             .build()
-        val dataSourceFactoryForHeaders = DataSource.Factory {
-            val dataSource = dataSourceFactory.createDataSource()
-            headers.forEach { (k, v) -> dataSource.setRequestProperty(k, v) }
-            dataSource
+        if (player.playbackState == Player.STATE_IDLE) forgetStreams(keep = emptySet())
+        val dataSourceFactoryForHeaders = if (keepInStorage) {
+            val download = StreamDownload(
+                streamClient,
+                uri.toString(),
+                headers,
+                File(streamDir, mediaId),
+                onBytes = { downloadedBytes.addAndGet(it.toLong()) },
+                onComplete = {
+                    Log.d(TAG, "Stream $mediaId fully downloaded")
+                    onStreamDownloaded()
+                },
+                onFailed = { e -> Log.w(TAG, "Stream $mediaId broke off: ${e.message}") },
+            )
+            downloads[mediaId] = download
+            spooledIds += mediaId
+            download.start()
+            DataSource.Factory { SpoolDataSource(download, uri) }
+        } else {
+            DataSource.Factory {
+                val dataSource = dataSourceFactory.createDataSource()
+                headers.forEach { (k, v) -> dataSource.setRequestProperty(k, v) }
+                dataSource
+            }
         }
 
         val extractorFactory: ProgressiveMediaExtractor.Factory = { _ ->
@@ -222,10 +275,21 @@ class LocalPlayer(
 
     fun stop() {
         player.stop()
+        forgetStreams(keep = emptySet())
     }
 
     fun release() {
         player.release()
+        forgetStreams(keep = emptySet())
+    }
+
+    /** Stops and deletes the stored streams that are not in [keep]. */
+    private fun forgetStreams(keep: Set<String>) {
+        val gone = downloads.keys - keep
+        gone.forEach { id ->
+            downloads.remove(id)?.cancel()
+            spooledIds -= id
+        }
     }
 
     @OptIn(UnstableApi::class)
@@ -332,6 +396,7 @@ class LocalPlayer(
             .map { player.getMediaItemAt(it).mediaId }
             .toSet()
         replayGains.keys.retainAll(queued)
+        forgetStreams(keep = queued)
     }
 
     @OptIn(UnstableApi::class)

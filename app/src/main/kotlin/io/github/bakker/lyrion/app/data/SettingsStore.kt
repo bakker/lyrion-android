@@ -11,6 +11,7 @@ package io.github.bakker.lyrion.app.data
 import android.content.Context
 import androidx.core.content.edit
 import io.github.bakker.lyrion.core.model.ServerConfig
+import io.github.bakker.lyrion.core.stream.NetworkProfile
 
 /** Persists the chosen server. Passwords stay in app-private storage and never enter bug reports. */
 class SettingsStore(context: Context) {
@@ -84,6 +85,23 @@ class SettingsStore(context: Context) {
         get() = prefs.getString(KEY_TS_CONTROL_URL, null)
         set(value) = prefs.edit { putString(KEY_TS_CONTROL_URL, value) }
 
+    /** Hidden developer options, unlocked by tapping the version in Settings seven times. */
+    var developerOptions: Boolean
+        get() = prefs.getBoolean(KEY_DEVELOPER, false)
+        set(value) = prefs.edit { putBoolean(KEY_DEVELOPER, value) }
+
+    /** Developer option: the poor network to simulate. */
+    var simulatedNetwork: NetworkProfile
+        get() = prefs.getString(KEY_SIM_NETWORK, null)
+            ?.let { name -> NetworkProfile.entries.firstOrNull { it.name == name } }
+            ?: NetworkProfile.Off
+        set(value) = prefs.edit { putString(KEY_SIM_NETWORK, value.name) }
+
+    /** Developer option: break the connection now and then, as in a tunnel. */
+    var simulatedDrops: Boolean
+        get() = prefs.getBoolean(KEY_SIM_DROPS, false)
+        set(value) = prefs.edit { putBoolean(KEY_SIM_DROPS, value) }
+
     /** The Don't Stop The Music provider last used on a player, so Repeat can switch it back on. */
     fun lastDstmProvider(playerId: String): String? = prefs.getString(KEY_DSTM_PREFIX + playerId, null)
 
@@ -92,6 +110,9 @@ class SettingsStore(context: Context) {
 
     private companion object {
         const val KEY_HOST = "server_host"
+        const val KEY_DEVELOPER = "developer_options"
+        const val KEY_SIM_NETWORK = "simulated_network"
+        const val KEY_SIM_DROPS = "simulated_drops"
         const val KEY_PORT = "server_port"
         const val KEY_USER = "server_user"
         const val KEY_PASSWORD = "server_password"

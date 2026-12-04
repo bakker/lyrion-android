@@ -1,0 +1,207 @@
+package io.github.bakker.lyrion.core
+
+import io.github.bakker.lyrion.core.stream.NetworkProfile
+import io.github.bakker.lyrion.core.stream.NetworkSimulator
+import io.github.bakker.lyrion.core.stream.StreamDownload
+import io.github.bakker.lyrion.core.stream.StreamSpool
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
+import okhttp3.OkHttpClient
+import okio.Buffer
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+class StreamSpoolTest {
+    private val dir: File = Files.createTempDirectory("spool").toFile()
+
+    @After
+    fun cleanUp() {
+        dir.deleteRecursively()
+    }
+
+    private fun bytes(n: Int) = ByteArray(n) { (it * 31 + 7).toByte() }
+
+    private fun readAll(spool: StreamSpool): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(1000)
+        var pos = 0L
+        while (true) {
+            val n = spool.read(pos, buf, 0, buf.size)
+            if (n < 0) break
+            out.write(buf, 0, n)
+            pos += n
+        }
+        return out.toByteArray()
+    }
+
+    @Test
+    fun readsBackAcrossSegments() {
+        val spool = StreamSpool(File(dir, "a"), segmentSize = 4096)
+        val data = bytes(20_000)
+        spool.append(data, 0, 7_000)
+        spool.append(data, 7_000, 13_000)
+        spool.finish()
+        assertTrue(spool.isComplete)
+        assertArrayEquals(data, readAll(spool))
+    }
+
+    @Test
+    fun readerWaitsForWriter() {
+        val spool = StreamSpool(File(dir, "b"), segmentSize = 4096)
+        val data = bytes(50_000)
+        val writer = thread {
+            var off = 0
+            while (off < data.size) {
+                val n = minOf(3_000, data.size - off)
+                spool.append(data, off, n)
+                off += n
+                Thread.sleep(2)
+            }
+            spool.finish()
+        }
+        assertArrayEquals(data, readAll(spool))
+        writer.join()
+    }
+
+    @Test
+    fun errorComesAfterTheStoredPart() {
+        val spool = StreamSpool(File(dir, "c"))
+        spool.append(bytes(100))
+        spool.finish(IOException("gone"))
+        val buf = ByteArray(1000)
+        assertEquals(100, spool.read(0, buf, 0, buf.size))
+        try {
+            spool.read(100, buf, 0, buf.size)
+            fail("expected the download's error")
+        } catch (e: IOException) {
+            assertEquals("gone", e.cause?.message)
+        }
+    }
+
+    @Test
+    fun discardsWhatTheReaderLeftBehind() {
+        val spool = StreamSpool(File(dir, "d"), segmentSize = 1000, keepBehind = 2000)
+        spool.append(bytes(10_000))
+        val buf = ByteArray(1000)
+        var pos = 0L
+        while (pos < 9_000) pos += spool.read(pos, buf, 0, buf.size)
+        assertFalse(File(dir, "d/seg-0").exists())
+        assertTrue(File(dir, "d/seg-8").exists())
+        try {
+            spool.read(0, buf, 0, buf.size)
+            fail("expected discarded data to be refused")
+        } catch (_: IOException) {
+        }
+    }
+
+    @Test
+    fun writerWaitsWhenFarAhead() {
+        val spool = StreamSpool(File(dir, "e"), segmentSize = 1000, maxAhead = 3000)
+        val done = CountDownLatch(1)
+        thread {
+            spool.append(bytes(5000))
+            done.countDown()
+        }
+        assertFalse(done.await(300, TimeUnit.MILLISECONDS))
+        val buf = ByteArray(1000)
+        var pos = 0L
+        while (pos < 2500) pos += spool.read(pos, buf, 0, buf.size)
+        assertTrue(done.await(5, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun cancelWakesTheReaderAndDeletesFiles() {
+        val spool = StreamSpool(File(dir, "f"))
+        spool.append(bytes(10))
+        val failed = CountDownLatch(1)
+        thread {
+            try {
+                spool.read(10, ByteArray(10), 0, 10)
+            } catch (_: IOException) {
+                failed.countDown()
+            }
+        }
+        Thread.sleep(100)
+        spool.cancel()
+        assertTrue(failed.await(5, TimeUnit.SECONDS))
+        assertFalse(File(dir, "f").exists())
+    }
+
+    @Test
+    fun downloadsAWholeStreamWithoutAReader() {
+        MockWebServer().use { server ->
+            val data = bytes(300_000)
+            server.enqueue(MockResponse().setBody(Buffer().write(data)))
+            val done = CountDownLatch(1)
+            var counted = 0
+            val download = StreamDownload(
+                OkHttpClient(),
+                server.url("/stream.mp3?player=x").toString(),
+                mapOf("Icy-MetaData" to "0"),
+                File(dir, "g"),
+                onBytes = { counted += it },
+                onComplete = { done.countDown() },
+            ).start()
+            assertTrue(done.await(10, TimeUnit.SECONDS))
+            assertEquals(data.size, counted)
+            assertEquals("0", server.takeRequest().getHeader("Icy-MetaData"))
+            assertArrayEquals(data, readAll(download.spool))
+        }
+    }
+
+    @Test
+    fun aBrokenDownloadReportsFailure() {
+        MockWebServer().use { server ->
+            server.enqueue(
+                MockResponse()
+                    .setBody(Buffer().write(bytes(100_000)))
+                    .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY),
+            )
+            val failed = CountDownLatch(1)
+            StreamDownload(
+                OkHttpClient(),
+                server.url("/stream.mp3").toString(),
+                emptyMap(),
+                File(dir, "h"),
+                onFailed = { failed.countDown() },
+            ).start()
+            assertTrue(failed.await(10, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test
+    fun simulatedDropBreaksOpenStreams() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody(Buffer().write(bytes(200_000))))
+            val simulator = NetworkSimulator().apply { profile = NetworkProfile.Poor }
+            val client = OkHttpClient.Builder().addInterceptor(simulator.interceptor).build()
+            val failed = CountDownLatch(1)
+            var counted = 0
+            StreamDownload(
+                client,
+                server.url("/stream.mp3").toString(),
+                emptyMap(),
+                File(dir, "i"),
+                onBytes = { counted += it },
+                onFailed = { failed.countDown() },
+            ).start()
+            Thread.sleep(1_500)
+            // 160 kbps is 20 kB a second: far from done after the 0.8 s latency and a bit.
+            assertTrue("throttled to $counted bytes", counted in 1..40_000)
+            simulator.dropNow()
+            assertTrue(failed.await(5, TimeUnit.SECONDS))
+        }
+    }
+}

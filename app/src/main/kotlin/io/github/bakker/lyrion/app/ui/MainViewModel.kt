@@ -9,6 +9,7 @@
 package io.github.bakker.lyrion.app.ui
 
 import android.os.SystemClock
+import io.github.bakker.lyrion.core.stream.NetworkProfile
 import io.github.bakker.lyrion.core.comet.CometClient
 import io.github.bakker.lyrion.core.comet.liveOrPoll
 import io.github.bakker.lyrion.core.rpc.playerStatusUpdates
@@ -134,6 +135,10 @@ data class UiState(
     val pauseOnCall: Boolean = false,
     val resumeAfterCall: Boolean = true,
     val localPlayerEnabled: Boolean = false,
+    /** Hidden developer options, and the poor network they simulate. */
+    val developerOptions: Boolean = false,
+    val simulatedNetwork: NetworkProfile = NetworkProfile.Off,
+    val simulatedDrops: Boolean = false,
     /** Don't Stop The Music on the selected player: providers and the selected one ("0" = off). */
     val dstm: Pair<List<SettingChoice>, String>? = null,
     /** Settings of the selected player; null while loading. */
@@ -171,6 +176,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             pauseOnCall = app.settings.pauseOnCall,
             resumeAfterCall = app.settings.resumeAfterCall,
             localPlayerEnabled = app.settings.localPlayerEnabled,
+            developerOptions = app.settings.developerOptions,
+            simulatedNetwork = app.settings.simulatedNetwork,
+            simulatedDrops = app.settings.simulatedDrops,
             remoteMode = app.remote.mode,
         ),
     )
@@ -466,6 +474,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         app.settings.localPlayerEnabled = enabled
         AppLog.i(TAG, "Local player ${if (enabled) "on" else "off"}")
         _state.update { it.copy(localPlayerEnabled = enabled) }
+    }
+
+    private var versionTaps = 0
+
+    /** Seven taps on the version unlock the developer options. Returns true when they just appeared. */
+    fun versionTapped(): Boolean {
+        if (_state.value.developerOptions) return false
+        if (++versionTaps < 7) return false
+        versionTaps = 0
+        setDeveloperOptions(true)
+        return true
+    }
+
+    fun setDeveloperOptions(enabled: Boolean) {
+        app.settings.developerOptions = enabled
+        app.applyNetworkSimulation()
+        AppLog.i(TAG, "Developer options ${if (enabled) "on" else "off"}")
+        _state.update { it.copy(developerOptions = enabled) }
+    }
+
+    fun setSimulatedNetwork(profile: NetworkProfile) {
+        app.settings.simulatedNetwork = profile
+        app.applyNetworkSimulation()
+        AppLog.i(TAG, "Simulated network: $profile")
+        _state.update { it.copy(simulatedNetwork = profile) }
+    }
+
+    fun setSimulatedDrops(enabled: Boolean) {
+        app.settings.simulatedDrops = enabled
+        app.applyNetworkSimulation()
+        AppLog.i(TAG, "Simulated drops ${if (enabled) "on" else "off"}")
+        _state.update { it.copy(simulatedDrops = enabled) }
+    }
+
+    /** Cuts every connection of the phone's player for 20 seconds. */
+    fun dropConnectionNow() {
+        AppLog.i(TAG, "Simulated drop for 20 s")
+        app.networkSimulator.dropNow(outageSeconds = 20)
     }
 
     fun setResumeAfterCall(enabled: Boolean) {

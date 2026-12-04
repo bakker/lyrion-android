@@ -91,6 +91,7 @@ class LocalPlaybackService : Service() {
     /** After (re)connecting, the phone's volume wins over the one LMS remembers. */
     private var takePhoneVolume = true
     private val volumeToLms = MutableStateFlow<Int?>(null)
+    private var removeDropListener: () -> Unit = {}
 
     override fun onCreate() {
         super.onCreate()
@@ -106,6 +107,8 @@ class LocalPlaybackService : Service() {
             onPausedByPhone = { onPausedByPhone() },
             onAudioStreamFlushed = { send { sendStatus(StatusType.AudioFlushed) } },
             onDecoderLoadFinished = { onStreamDownloaded() },
+            onStreamDownloaded = { onStreamDownloaded() },
+            networkSimulator = app.networkSimulator,
             // STMd goes out when the download finishes (see onStreamDownloaded). Sending it again
             // at the decoder's end of stream would arrive after LMS already sent the next track
             // and make it start streaming the one after that.
@@ -114,6 +117,8 @@ class LocalPlaybackService : Service() {
             onMetadataReceived = { title, artworkUri -> onMetadataReceived(title, artworkUri) },
         )
         startupTimestampNanos = System.nanoTime()
+        // A simulated drop breaks the control connection too, like a real one would.
+        removeDropListener = app.networkSimulator.onDrop { connection?.close() }
         phoneVolume = PhoneVolume(this) { volume -> volumeToLms.value = volume }
         phoneVolume.start()
         scope.launch {
@@ -165,6 +170,7 @@ class LocalPlaybackService : Service() {
             runCatching { conn?.write(SlimProtoCodec.bye()) }
             conn?.close()
         }
+        removeDropListener()
         phoneVolume.stop()
         player.release()
         scope.cancel()
@@ -197,6 +203,7 @@ class LocalPlaybackService : Service() {
                 val (connectHost, connectPort) = app.remote.address(server, SlimProtoConnection.PORT)
                 slimprotoAddress = connectHost to connectPort
                 lms = LmsClient(app.remote.endpoint(server))
+                if (app.networkSimulator.isOut()) throw IOException("Simulated network outage")
                 SlimProtoConnection.open(connectHost, connectPort)
             } catch (e: IOException) {
                 AppLog.w(TAG, "Could not reach $host:${SlimProtoConnection.PORT}: ${e.message}")
@@ -298,6 +305,9 @@ class LocalPlaybackService : Service() {
                     command.replayGain,
                     // With direct streaming, wait for "cont" before starting.
                     command.autoStart && !command.directStreaming,
+                    // Streams from LMS are kept in storage, so the whole track is on the phone
+                    // long before it ends. Direct streams from the internet are often radio.
+                    keepInStorage = !command.directStreaming,
                 )
             }
 
