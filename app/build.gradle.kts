@@ -80,6 +80,22 @@ android {
         buildConfig = true
     }
 
+    // The built-in Tailscale is native code (about 7 MB compressed per CPU type), so each CPU type
+    // gets its own APK, plus a universal one. Play builds an app bundle and splits it itself.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            isUniversalApk = true
+        }
+    }
+
+    packaging {
+        // Compressed in the APK: a much smaller download for GitHub and F-Droid users.
+        jniLibs.useLegacyPackaging = true
+    }
+
     dependenciesInfo {
         // F-Droid asks for this block to be left out of APKs.
         includeInApk = false
@@ -87,8 +103,29 @@ android {
     }
 }
 
+// The built-in Tailscale (tailscale/, Go) is built into an Android library with gomobile.
+// It needs Go and the NDK; see tailscale/README.md.
+val tailscaleAar = layout.projectDirectory.file("libs/tsbridge.aar")
+val buildTailscale by tasks.registering(Exec::class) {
+    description = "Builds the built-in Tailscale (Go, via gomobile) into app/libs/tsbridge.aar."
+    val goDir = rootProject.layout.projectDirectory.dir("tailscale")
+    inputs.files(
+        fileTree(goDir) {
+            include("**/*.go", "go.mod", "go.sum", "build-aar.sh")
+            exclude("**/*_test.go", "internal/**", ".bin/**")
+        },
+    )
+    outputs.file(tailscaleAar)
+    workingDir(goDir)
+    val sdkDir = androidComponents.sdkComponents.sdkDirectory
+    doFirst { environment("ANDROID_HOME", sdkDir.get().asFile.path) }
+    commandLine("bash", "build-aar.sh", tailscaleAar.asFile.path)
+}
+tasks.named("preBuild") { dependsOn(buildTailscale) }
+
 dependencies {
     implementation(project(":core"))
+    implementation(files(tailscaleAar))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)

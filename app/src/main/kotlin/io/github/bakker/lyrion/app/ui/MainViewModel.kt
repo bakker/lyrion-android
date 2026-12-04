@@ -28,6 +28,10 @@ import io.github.bakker.lyrion.core.diagnostics.BugReport
 import io.github.bakker.lyrion.core.diagnostics.Redactor
 import io.github.bakker.lyrion.core.discovery.DiscoveredServer
 import io.github.bakker.lyrion.core.model.ServerConfig
+import io.github.bakker.lyrion.core.remote.TailscaleStatus
+import io.github.bakker.lyrion.app.remote.RemoteAccessException
+import io.github.bakker.lyrion.app.remote.RemoteMode
+import kotlinx.coroutines.flow.drop
 import io.github.bakker.lyrion.core.model.PlayerStatus
 import io.github.bakker.lyrion.core.model.ServerStatus
 import io.github.bakker.lyrion.core.rpc.LmsClient
@@ -77,7 +81,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class Screen { Setup, Players, NowPlaying, Queue, Library, BugReport, Settings, PlayerSettings, WebSettings }
+enum class Screen { Setup, Players, NowPlaying, Queue, Library, BugReport, Settings, PlayerSettings, WebSettings, RemoteAccess }
 
 /** A page in the library browser; the browser keeps a stack of these for Back. */
 sealed interface LibraryView {
@@ -96,7 +100,18 @@ data class UiState(
     val needsLocalNetwork: Boolean = false,
     val discovered: List<DiscoveredServer> = emptyList(),
     val connecting: Boolean = false,
+    /** The server as saved: its real address, shown to the user. */
     val server: ServerConfig? = null,
+    /**
+     * The address connections use: [server] itself, or a 127.0.0.1 forwarder into the built-in
+     * Tailscale. Everything that talks to the server (artwork, settings pages) uses this one.
+     */
+    val endpoint: ServerConfig? = null,
+    /** True while the server is reached through the built-in Tailscale. */
+    val viaTailscale: Boolean = false,
+    val remoteMode: RemoteMode = RemoteMode.Off,
+    /** The screen to go back to from Remote access. */
+    val remoteReturnTo: Screen? = null,
     val status: ServerStatus? = null,
     val error: String? = null,
     /** Text of a crash from the previous run, offered for reporting. */
@@ -156,6 +171,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             pauseOnCall = app.settings.pauseOnCall,
             resumeAfterCall = app.settings.resumeAfterCall,
             localPlayerEnabled = app.settings.localPlayerEnabled,
+            remoteMode = app.remote.mode,
         ),
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -166,9 +182,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var serverJob: Job? = null
     private var visible = true
 
+    /** The built-in Tailscale node, for the Remote access screen. */
+    val tailscale: StateFlow<TailscaleStatus> = app.remote.node.status
+
+    /** Remote access settings changed on that screen; reconnect when it closes. */
+    private var remoteChanged = false
+
     init {
         val saved = app.settings.server
         if (saved != null) connect(saved) else discover()
+        // Home Wi-Fi to mobile data and back: in Auto the route may change under a live connection.
+        viewModelScope.launch { app.remote.generation.drop(1).collect { reroute() } }
     }
 
     fun discover() {
@@ -197,29 +221,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(connecting = true, error = null) }
         viewModelScope.launch {
             try {
-                val lms = LmsClient(config)
+                // An explicit connect decides the route afresh (e.g. after coming home).
+                app.remote.invalidate(notify = false)
+                val endpoint = app.remote.endpoint(config)
+                val lms = LmsClient(endpoint)
                 val status = lms.serverStatus()
                 client = lms
-                comet = CometClient(config)
+                comet = CometClient(endpoint)
                 AppLog.i(TAG, "Connected: LMS ${status.version}, ${status.players.size} player(s)")
                 app.settings.server = config
                 // Notification controls follow the last opened player until another one is opened.
                 val last = app.settings.lastPlayerId
                 app.playback.target.value =
-                    if (last != null && status.players.any { p -> p.id == last }) PlaybackTarget(config, last) else null
+                    if (last != null && status.players.any { p -> p.id == last }) PlaybackTarget(endpoint, last) else null
                 _state.update {
-                    it.copy(connecting = false, server = config, status = status, screen = Screen.Players)
+                    it.copy(
+                        connecting = false,
+                        server = config,
+                        endpoint = endpoint,
+                        viaTailscale = app.remote.isViaTailscale(config),
+                        status = status,
+                        screen = Screen.Players,
+                    )
                 }
                 startServerUpdates()
             } catch (e: LmsException) {
                 AppLog.w(TAG, "Server refused request", e)
                 _state.update { it.copy(connecting = false, error = e.message, screen = Screen.Setup) }
+            } catch (e: RemoteAccessException) {
+                AppLog.w(TAG, "Built-in Tailscale cannot reach the server", e)
+                _state.update {
+                    it.copy(connecting = false, server = config, error = e.message, screen = Screen.Setup)
+                }
             } catch (e: IOException) {
                 AppLog.w(TAG, "Could not reach server", e)
+                val hint = when {
+                    app.remote.isViaTailscale(config) ->
+                        "Tailscale is connected, but the server did not answer. Check its Tailscale address under Remote access."
+                    app.remote.mode == RemoteMode.Off ->
+                        "Away from home, turn on Remote access (built-in Tailscale) or connect your own VPN."
+                    else -> "Check the address, and that the server is running."
+                }
                 _state.update {
                     it.copy(
                         connecting = false,
-                        error = "Could not reach ${config.host}:${config.port}. Outside your home network, connect your VPN (for example Tailscale) first.",
+                        server = config,
+                        error = "Could not reach ${config.host}:${config.port}. $hint",
                         screen = Screen.Setup,
                     )
                 }
@@ -278,7 +325,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             log = if (includeLog) AppLog.buffer.snapshot() else emptyList(),
             crash = s.reportCrash,
         )
-        val secrets = listOfNotNull(s.server?.host, s.server?.username, s.server?.password, s.server?.name)
+        val secrets = listOfNotNull(
+            s.server?.host, s.server?.username, s.server?.password, s.server?.name,
+            app.settings.tailscaleServerHost, app.settings.tailscaleControlUrl,
+        )
         return report to Redactor(secrets)
     }
 
@@ -301,7 +351,97 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         startPolling(playerId)
         viewModelScope.launch { loadDstm(playerId) }
         app.settings.lastPlayerId = playerId
-        state.value.server?.let { app.playback.target.value = PlaybackTarget(it, playerId) }
+        state.value.endpoint?.let { app.playback.target.value = PlaybackTarget(it, playerId) }
+    }
+
+    // --- Remote access (built-in Tailscale) -----------------------------------------------------
+
+    fun openRemoteAccess() {
+        app.remote.keepRunning = true
+        app.remote.startIfEnabled()
+        remoteChanged = false
+        _state.update { it.copy(screen = Screen.RemoteAccess, remoteReturnTo = it.screen, remoteMode = app.remote.mode) }
+    }
+
+    fun closeRemoteAccess() {
+        app.remote.keepRunning = false
+        _state.update { it.copy(screen = it.remoteReturnTo ?: Screen.Setup, remoteReturnTo = null) }
+        val saved = state.value.server ?: app.settings.server
+        // New settings, or a login just finished while not connected: try the server again.
+        val retry = remoteChanged || (state.value.status == null && tailscale.value.state == TailscaleStatus.State.Running)
+        if (retry && saved != null) {
+            if (state.value.status != null) reconnectQuietly() else connect(saved)
+        }
+    }
+
+    fun setRemoteMode(mode: RemoteMode) {
+        app.remote.mode = mode
+        remoteChanged = true
+        _state.update { it.copy(remoteMode = mode) }
+    }
+
+    fun setTailscaleServerHost(host: String) {
+        app.settings.tailscaleServerHost = host.trim().ifEmpty { null }
+        app.remote.invalidate(notify = false)
+        remoteChanged = true
+    }
+
+    fun tailscaleServerHost(): String = app.settings.tailscaleServerHost.orEmpty()
+
+    fun tailscaleControlUrl(): String = app.settings.tailscaleControlUrl.orEmpty()
+
+    /** A different control server means a different account: the current login is dropped. */
+    fun setTailscaleControlUrl(url: String) {
+        val value = url.trim().ifEmpty { null }
+        if (value == app.settings.tailscaleControlUrl) return
+        viewModelScope.launch {
+            app.remote.node.logOut()
+            app.settings.tailscaleControlUrl = value
+            app.remote.invalidate(notify = false)
+            remoteChanged = true
+            app.remote.startIfEnabled()
+        }
+    }
+
+    fun tailscaleHostname(): String = app.remote.node.hostname
+
+    fun requestTailscaleLogin() {
+        viewModelScope.launch { app.remote.node.requestLogin() }
+    }
+
+    fun logOutTailscale() {
+        viewModelScope.launch {
+            app.remote.node.logOut()
+            app.remote.invalidate()
+            remoteChanged = true
+            app.remote.startIfEnabled() // straight back to "Log in", as the setting is still on
+        }
+    }
+
+    /** Keeps the current screen, and only swaps the connections if the route changed. */
+    private fun reconnectQuietly() {
+        app.remote.invalidate()
+    }
+
+    /** The route may have changed (network change, new settings): move the live connections over. */
+    private suspend fun reroute() {
+        val saved = state.value.server ?: return
+        if (state.value.status == null || state.value.connecting) return
+        val endpoint = try {
+            app.remote.endpoint(saved)
+        } catch (e: IOException) {
+            AppLog.w(TAG, "Cannot reach the server after a network change: ${e.message}")
+            _state.update { it.copy(error = e.message) }
+            return
+        }
+        if (endpoint == state.value.endpoint) return
+        AppLog.i(TAG, if (app.remote.isViaTailscale(saved)) "Now through built-in Tailscale" else "Now directly")
+        client = LmsClient(endpoint)
+        comet = CometClient(endpoint)
+        _state.update { it.copy(endpoint = endpoint, viaTailscale = app.remote.isViaTailscale(saved), error = null) }
+        if (visible) startServerUpdates()
+        val id = state.value.selectedPlayerId
+        if (id != null && visible && state.value.screen in setOf(Screen.NowPlaying, Screen.Queue)) startPolling(id)
     }
 
     // --- Settings ------------------------------------------------------------------------------
@@ -541,7 +681,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Opens LMS's own settings pages: the player's when [playerId] is set, else the server's. */
     fun openWebSettings(playerId: String?) {
-        val cfg = state.value.server ?: return
+        val cfg = state.value.endpoint ?: return
         val (url, fallback) = WebSettings.urls(cfg, playerId)
         val title = if (playerId != null) "Extra player settings" else "Server settings"
         _state.update {
@@ -679,7 +819,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun coverUrl(item: LibraryItem, size: Int = 150): String? {
-        val cfg = state.value.server ?: return null
+        val cfg = state.value.endpoint ?: return null
         val art = item.artworkId ?: return null
         return io.github.bakker.lyrion.core.rpc.Library.coverUrl(cfg, art, size)
     }

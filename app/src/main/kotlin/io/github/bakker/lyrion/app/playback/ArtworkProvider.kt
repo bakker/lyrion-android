@@ -41,7 +41,14 @@ class ArtworkProvider : ContentProvider() {
         val id = segments.getOrNull(1)
         if (segments.firstOrNull() != "cover" || id == null || !COVER_ID.matches(id)) throw FileNotFoundException(uri.toString())
         val context = context ?: throw FileNotFoundException(uri.toString())
-        val config = (context.applicationContext as LyrionApp).settings.server ?: throw FileNotFoundException("No server")
+        val app = context.applicationContext as LyrionApp
+        val saved = app.settings.server ?: throw FileNotFoundException("No server")
+        // Binder thread: may block. Through the built-in Tailscale when the app goes that way.
+        val config = try {
+            app.remote.endpointBlocking(saved)
+        } catch (e: IOException) {
+            throw FileNotFoundException(e.message)
+        }
 
         val dir = File(context.cacheDir, "car-artwork").apply { mkdirs() }
         val file = File(dir, "$id.jpg")

@@ -22,6 +22,11 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: tailscale/go.mod
+          cache-dependency-path: tailscale/go.sum
+
       - name: Prepare signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
@@ -35,6 +40,7 @@ jobs:
 
       - name: Build signed release APK
         env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
@@ -44,7 +50,11 @@ jobs:
             -PappVersionName="$VERSION" \
             -PappVersionCode="${{ github.run_number }}"
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk "dist/lyrion-android-$VERSION.apk"
+          # One APK per CPU type (the built-in Tailscale is native code), plus a universal one.
+          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "dist/lyrion-android-$VERSION.apk"
+          for abi in armeabi-v7a x86_64 universal; do
+            cp "app/build/outputs/apk/release/app-$abi-release.apk" "dist/lyrion-android-$VERSION-$abi.apk"
+          done
 
       - name: Publish GitHub release
         env:

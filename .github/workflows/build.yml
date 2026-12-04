@@ -25,7 +25,19 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
+      # The built-in Tailscale is Go, bound for Android with gomobile (needs the NDK).
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: tailscale/go.mod
+          cache-dependency-path: tailscale/go.sum
+
+      - name: Built-in Tailscale tests
+        working-directory: tailscale
+        run: go test ./...
+
       - name: Unit tests and debug APK
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
         run: ./gradlew :core:test :app:assembleDebug
 
       - name: Upload debug APK
@@ -40,13 +52,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/debug/*.apk lyrion-android-nightly.apk
+          # One APK per CPU type; the plain name stays the 64-bit ARM one most phones need.
+          cp app/build/outputs/apk/debug/app-arm64-v8a-debug.apk lyrion-android-nightly.apk
+          cp app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk lyrion-android-nightly-armeabi-v7a.apk
+          cp app/build/outputs/apk/debug/app-x86_64-debug.apk lyrion-android-nightly-x86_64.apk
+          cp app/build/outputs/apk/debug/app-universal-debug.apk lyrion-android-nightly-universal.apk
           gh release delete nightly --yes --cleanup-tag || true
-          gh release create nightly lyrion-android-nightly.apk \
+          gh release create nightly lyrion-android-nightly*.apk \
             --prerelease \
             --target "$GITHUB_SHA" \
             --title "Nightly (latest main)" \
-            --notes "Debug build of the latest commit on main ($GITHUB_SHA). For testing; it installs next to release builds as \"Lyrion Android\" with the .debug app ID. Direct link: https://github.com/${{ github.repository }}/releases/download/nightly/lyrion-android-nightly.apk"
+            --notes "Debug build of the latest commit on main ($GITHUB_SHA). For testing; it installs next to release builds as \"Lyrion Android\" with the .debug app ID. Most phones need lyrion-android-nightly.apk (64-bit ARM); older 32-bit phones the armeabi-v7a one; universal works everywhere but is bigger. Direct link: https://github.com/${{ github.repository }}/releases/download/nightly/lyrion-android-nightly.apk"
 
       - name: Upload test reports
         if: failure()

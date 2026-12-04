@@ -69,7 +69,8 @@ private const val SAVE_QUESTION = "Some settings were changed. Do you want to sa
 @Composable
 fun WebSettingsScreen(state: UiState, vm: MainViewModel) {
     val page = state.webSettings ?: return
-    val server = state.server
+    // The address connections use: direct, or through the built-in Tailscale.
+    val server = state.endpoint ?: state.server
     val colors = MaterialTheme.colorScheme
     val shellOptions = remember(colors, page, state.status?.version) {
         shellOptions(colors, if (page.isPlayer) "player" else "server", state.status?.version)
@@ -110,7 +111,7 @@ fun WebSettingsScreen(state: UiState, vm: MainViewModel) {
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize()) {
             when {
-                forbidden -> ForbiddenHelp(server?.host)
+                forbidden -> ForbiddenHelp(state.server?.host)
                 loadError != null -> LoadError(loadError!!)
                 else -> key(page.url) {
                     AndroidView(

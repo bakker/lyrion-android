@@ -26,7 +26,7 @@ The latest development build is always at **[lyrion-android-nightly.apk](https:/
 
 ## Using it away from home
 
-LMS has no built-in remote access. To use the app in the car or on mobile data, connect your phone to your home network with a VPN. See [docs/remote-access.md](docs/remote-access.md) (Tailscale is the easiest option).
+LMS has no built-in remote access. The app can reach your server through **Tailscale built into the app** (Settings › Remote access, off by default). It carries only the app's own connections and doesn't use Android's VPN, so it runs next to the Tailscale app or any other VPN. Your own VPN works too. See [docs/remote-access.md](docs/remote-access.md).
 
 ## Reporting bugs
 
@@ -34,11 +34,12 @@ Use **Report a bug** in the app: it collects version and device details and the 
 
 ## Building
 
-Requirements: JDK 17 or newer and the Android SDK (Android Studio sets this up).
+Requirements: JDK 17 or newer, the Android SDK with the NDK (Android Studio sets these up), and [Go](https://go.dev/dl/) for the built-in Tailscale (the build runs `tailscale/build-aar.sh` itself; see [tailscale/README.md](tailscale/README.md)).
 
 ```sh
 ./gradlew :core:test          # unit tests for the LMS client (plain JVM, no Android needed)
-./gradlew :app:assembleDebug  # debug APK in app/build/outputs/apk/debug/
+./gradlew :app:assembleDebug  # debug APKs (one per CPU type) in app/build/outputs/apk/debug/
+(cd tailscale && go test ./...)  # built-in Tailscale, tested against a private test tailnet
 ```
 
 Project layout:
@@ -47,6 +48,7 @@ Project layout:
 | --- | --- |
 | `core` | Pure Kotlin LMS client: discovery, JSON-RPC, models, diagnostics. No Android dependencies. |
 | `app` | The Android app: Jetpack Compose UI, Media3 services (later phases). |
+| `tailscale` | Go: the optional built-in Tailscale node ([tsnet](https://pkg.go.dev/tailscale.com/tsnet), BSD-3-Clause), bound for Android with gomobile. |
 
 ## Credits
 
@@ -56,6 +58,7 @@ Built on what the LMS community made possible, with thanks to:
 - [lms-material](https://github.com/CDrummond/lms-material) by Craig Drummond, the reference for features and UX
 - [Squeeze Client](https://github.com/maniac103/squeezeclient) by Danny Baumann (GPL-3.0): the local player (SlimProto and ExoPlayer code) is ported from it, with credit in each file
 - [squeezelite](https://github.com/ralph-irving/squeezelite) and [Squeezer](https://github.com/kaaholst/android-squeezer)
+- [Tailscale](https://github.com/tailscale/tailscale) (BSD-3-Clause): the built-in remote access uses its tsnet library
 
 Code reused from other projects keeps its original copyright notice.
 

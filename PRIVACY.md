@@ -2,6 +2,10 @@
 
 The app talks only to the Lyrion Music Server you connect it to. It has no analytics, no ads and no tracking, and sends nothing to the developers on its own.
 
+## Remote access (built-in Tailscale)
+
+Off by default. When you turn it on, the app joins your Tailscale network as its own device, so it also talks to Tailscale's coordination server (or your own Headscale server, if you set one) and, when no direct path exists, to Tailscale's relay servers. That is what any Tailscale device does; see [Tailscale's privacy policy](https://tailscale.com/privacy-policy). Your music and server traffic is end-to-end encrypted between the phone and your server. The app is built without Tailscale's log upload, so no logs go to Tailscale. Logging out (Settings › Remote access) removes the device's keys from the phone.
+
 ## Bug reports and crashes
 
 - When the app crashes, the stack trace and the app's recent log are saved **on your device only**.
