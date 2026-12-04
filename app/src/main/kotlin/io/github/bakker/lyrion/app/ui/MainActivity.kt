@@ -107,6 +107,7 @@ class MainActivity : ComponentActivity() {
                 BackHandler(enabled = state.screen == Screen.Library) { viewModel.libraryBack() }
                 BackHandler(enabled = state.screen == Screen.Settings) { viewModel.closeSettings() }
                 BackHandler(enabled = state.screen == Screen.PlayerSettings) { viewModel.closePlayerSettings() }
+                BackHandler(enabled = state.screen == Screen.RemoteAccess) { viewModel.closeRemoteAccess() }
                 when (state.screen) {
                     Screen.Setup -> SetupScreen(state, viewModel, ::requestLocalNetwork, ::openAppSettings)
                     Screen.Players -> PlayersScreen(state, viewModel)
@@ -117,6 +118,7 @@ class MainActivity : ComponentActivity() {
                     Screen.Settings -> SettingsScreen(state, viewModel, ::changePauseOnCall, ::changeLocalPlayer, ::openAppSettings)
                     Screen.PlayerSettings -> PlayerSettingsScreen(state, viewModel)
                     Screen.WebSettings -> WebSettingsScreen(state, viewModel)
+                    Screen.RemoteAccess -> RemoteAccessScreen(state, viewModel)
                 }
             }
         }

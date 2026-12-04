@@ -57,6 +57,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -137,7 +138,6 @@ class LocalPlaybackService : Service() {
         updateForegroundNotification(stateFlow.value)
         val server = app.settings.server
         val host = server?.host
-        lms = server?.let { LmsClient(it) }
         if (host == null) {
             AppLog.w(TAG, "No server configured; local player not started")
             stopSelf()
@@ -173,12 +173,31 @@ class LocalPlaybackService : Service() {
 
     // --- SlimProto connection ------------------------------------------------------------------
 
+    /** Where SlimProto goes now: the server directly, or a forwarder into the built-in Tailscale. */
+    private var slimprotoAddress: Pair<String, Int>? = null
+
     private fun connectAndRun(host: String) = scope.launch {
         stateFlow.value = State.Disconnected
         var reconnect = false
+        // In Auto, a network change can move the server from direct to Tailscale or back:
+        // reconnect at once (LMS picks the player up where it was).
+        launch {
+            app.remote.generation.drop(1).collect {
+                val server = app.settings.server ?: return@collect
+                val now = runCatching { app.remote.address(server, SlimProtoConnection.PORT) }.getOrNull()
+                if (now != null && now != slimprotoAddress) {
+                    AppLog.i(TAG, "Route to the server changed; reconnecting")
+                    connection?.close()
+                }
+            }
+        }
         while (isActive) {
+            val server = app.settings.server ?: break
             val conn = try {
-                SlimProtoConnection.open(host)
+                val (connectHost, connectPort) = app.remote.address(server, SlimProtoConnection.PORT)
+                slimprotoAddress = connectHost to connectPort
+                lms = LmsClient(app.remote.endpoint(server))
+                SlimProtoConnection.open(connectHost, connectPort)
             } catch (e: IOException) {
                 AppLog.w(TAG, "Could not reach $host:${SlimProtoConnection.PORT}: ${e.message}")
                 stateFlow.value = State.Disconnected
@@ -194,7 +213,7 @@ class LocalPlaybackService : Service() {
                 while (isActive) {
                     val packet = conn.readPacket()
                     val command = try {
-                        SlimProtoCodec.parse(packet, host)
+                        SlimProtoCodec.parse(packet, slimprotoAddress?.first ?: host)
                     } catch (e: IllegalArgumentException) {
                         AppLog.w(TAG, "Ignoring malformed packet: ${e.message}")
                         continue
@@ -270,8 +289,10 @@ class LocalPlaybackService : Service() {
                 sentTrackStartStatus = false // a new strm-s needs a new STMs
                 sentDecoderReady = false
                 sentBufferReady = command.autoStart
+                // Through the built-in Tailscale, the stream from the server takes the same way.
+                val uri = app.settings.server?.let { app.remote.streamUri(it, command.uri) } ?: command.uri
                 player.play(
-                    Uri.parse(command.uri),
+                    Uri.parse(uri),
                     command.mimeType,
                     command.headers,
                     command.replayGain,

@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import io.github.bakker.lyrion.app.BuildConfig
 import io.github.bakker.lyrion.core.model.Player
+import io.github.bakker.lyrion.app.remote.RemoteMode
 import io.github.bakker.lyrion.core.model.ServerConfig
 
 @Composable
@@ -157,9 +158,13 @@ fun SetupScreen(
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Or enter the address", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Away from home, connect your VPN (such as Tailscale) and search again, or enter the server's VPN address.",
+                    "Away from home, turn on Remote access to connect through the built-in Tailscale, or connect " +
+                        "your own VPN and enter the server's VPN address.",
                     style = MaterialTheme.typography.bodySmall,
                 )
+                OutlinedButton(onClick = vm::openRemoteAccess, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (state.remoteMode == RemoteMode.Off) "Remote access" else "Remote access: ${state.remoteMode.summary().substringBefore(':')}")
+                }
                 OutlinedTextField(
                     value = host,
                     onValueChange = { host = it.trim() },
@@ -403,6 +408,16 @@ fun SettingsScreen(
                 headlineContent = { Text("Server settings") },
                 supportingContent = { Text("LMS's own settings pages: library, plugins, players, security and more.") },
                 modifier = Modifier.clickable { vm.openWebSettings(null) },
+            )
+            ListItem(
+                headlineContent = { Text("Remote access") },
+                supportingContent = {
+                    Text(
+                        "Reach the server away from home through the built-in Tailscale. " +
+                            state.remoteMode.summary() + (if (state.viaTailscale) " (in use now)." else "."),
+                    )
+                },
+                modifier = Modifier.clickable(onClick = vm::openRemoteAccess),
             )
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Text(

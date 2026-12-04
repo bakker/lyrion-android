@@ -12,6 +12,12 @@ import android.app.Application
 import android.util.Log
 import io.github.bakker.lyrion.app.data.SettingsStore
 import io.github.bakker.lyrion.app.playback.PlaybackHub
+import io.github.bakker.lyrion.app.remote.RemoteAccess
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import io.github.bakker.lyrion.core.diagnostics.CrashStore
 import io.github.bakker.lyrion.core.diagnostics.LogBuffer
 
@@ -42,10 +48,28 @@ class LyrionApp : Application() {
         private set
     val playback = PlaybackHub()
 
+    /** Direct or through the built-in Tailscale: the address every connection to the server uses. */
+    lateinit var remote: RemoteAccess
+        private set
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
     override fun onCreate() {
         super.onCreate()
         settings = SettingsStore(this)
         crashStore = CrashStore(filesDir.resolve("crash")).also { it.install(AppLog.buffer) }
         AppLog.i("App", "Started ${BuildConfig.VERSION_NAME} (${BuildConfig.BUILD_TYPE})")
+        remote = RemoteAccess(this, settings)
+        // When the route changes (home Wi-Fi to mobile data in Auto), notification and car
+        // controls follow, even with the app closed.
+        appScope.launch {
+            remote.generation.drop(1).collect {
+                val target = playback.target.value ?: return@collect
+                val saved = settings.server ?: return@collect
+                val endpoint = runCatching { remote.endpoint(saved) }
+                    .onFailure { AppLog.w("App", "Cannot reach the server: ${it.message}") }
+                    .getOrNull() ?: return@collect
+                if (endpoint != target.config) playback.target.value = target.copy(config = endpoint)
+            }
+        }
     }
 }

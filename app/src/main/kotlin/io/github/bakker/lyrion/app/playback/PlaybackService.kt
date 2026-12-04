@@ -87,7 +87,15 @@ class PlaybackService : MediaLibraryService() {
         if (app.playback.target.value == null) {
             val server = app.settings.server
             val last = app.settings.lastPlayerId
-            if (server != null && last != null) app.playback.target.value = PlaybackTarget(server, last)
+            if (server != null && last != null) {
+                scope.launch {
+                    // Directly or through the built-in Tailscale, as the app would.
+                    val endpoint = runCatching { app.remote.endpoint(server) }
+                        .onFailure { AppLog.w(TAG, "Cannot reach the server: ${it.message}") }
+                        .getOrNull() ?: return@launch
+                    if (app.playback.target.value == null) app.playback.target.value = PlaybackTarget(endpoint, last)
+                }
+            }
         }
         val openApp = PendingIntent.getActivity(
             this,
@@ -211,8 +219,14 @@ class PlaybackService : MediaLibraryService() {
     private var browseClient: LmsClient? = null
 
     /** A client for the configured server, for browsing even before a player is chosen. */
-    private fun browseClient(): LmsClient? {
-        val config: ServerConfig = app.settings.server ?: return null
+    private suspend fun browseClient(): LmsClient? {
+        val saved: ServerConfig = app.settings.server ?: return null
+        val config = try {
+            app.remote.endpoint(saved)
+        } catch (e: IOException) {
+            AppLog.w(TAG, "Android Auto: cannot reach the server: ${e.message}")
+            return null
+        }
         browseClient?.let { if (it.config == config) return it }
         return LmsClient(config).also { browseClient = it }
     }
@@ -224,7 +238,7 @@ class PlaybackService : MediaLibraryService() {
     private suspend fun playMediaId(mediaId: String) {
         when (val request = carLibrary.parse(mediaId)) {
             is CarLibrary.PlayRequest.SwitchPlayer -> {
-                val config = app.settings.server ?: return
+                val config = app.settings.server?.let { app.remote.endpoint(it) } ?: return
                 AppLog.i(TAG, "Android Auto: switching to player ${request.playerId}")
                 app.settings.lastPlayerId = request.playerId
                 val newTarget = PlaybackTarget(config, request.playerId)

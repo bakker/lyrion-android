@@ -69,6 +69,21 @@ class SettingsStore(context: Context) {
         get() = prefs.getString(KEY_DEVICE_ID, null)?.let { java.util.UUID.fromString(it) }
             ?: java.util.UUID.randomUUID().also { id -> prefs.edit { putString(KEY_DEVICE_ID, id.toString()) } }
 
+    /** Remote access through the built-in Tailscale: "off" (default), "auto" or "always". */
+    var remoteMode: String?
+        get() = prefs.getString(KEY_REMOTE_MODE, null)
+        set(value) = prefs.edit { putString(KEY_REMOTE_MODE, value) }
+
+    /** The server's address in the tailnet (100.x.y.z or machine name); null means the saved host. */
+    var tailscaleServerHost: String?
+        get() = prefs.getString(KEY_TS_SERVER_HOST, null)
+        set(value) = prefs.edit { putString(KEY_TS_SERVER_HOST, value) }
+
+    /** A Headscale (self-hosted control server) URL; null means Tailscale's own. */
+    var tailscaleControlUrl: String?
+        get() = prefs.getString(KEY_TS_CONTROL_URL, null)
+        set(value) = prefs.edit { putString(KEY_TS_CONTROL_URL, value) }
+
     /** The Don't Stop The Music provider last used on a player, so Repeat can switch it back on. */
     fun lastDstmProvider(playerId: String): String? = prefs.getString(KEY_DSTM_PREFIX + playerId, null)
 
@@ -88,5 +103,8 @@ class SettingsStore(context: Context) {
         const val KEY_LOCAL_PLAYER_NAME = "local_player_name"
         const val KEY_DEVICE_ID = "device_id"
         const val KEY_DSTM_PREFIX = "dstm_provider_"
+        const val KEY_REMOTE_MODE = "remote_mode"
+        const val KEY_TS_SERVER_HOST = "tailscale_server_host"
+        const val KEY_TS_CONTROL_URL = "tailscale_control_url"
     }
 }
