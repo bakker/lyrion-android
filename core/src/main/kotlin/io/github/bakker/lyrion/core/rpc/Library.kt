@@ -88,9 +88,9 @@ suspend fun LmsClient.albums(artistId: String? = null, start: Int = 0, count: In
 }
 
 /** The items of one "My Music" entry. */
-suspend fun LmsClient.browse(category: BrowseCategory): LibraryPage {
+suspend fun LmsClient.browse(category: BrowseCategory, count: Int = category.count): LibraryPage {
     val name = category.command.first()
-    val params = mutableListOf<Any>(name, 0, category.count)
+    val params = mutableListOf<Any>(name, 0, count)
     params.addAll(category.command.drop(1))
     return when (name) {
         "albums" -> Library.parseAlbums(request(null, *(params + "tags:alyj").toTypedArray()))

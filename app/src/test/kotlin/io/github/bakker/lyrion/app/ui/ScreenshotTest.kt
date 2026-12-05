@@ -1,0 +1,202 @@
+/*
+ * This file is part of Lyrion-android, a native Android client and player for Lyrion Music Server.
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version. See the LICENSE file for details.
+ */
+
+package io.github.bakker.lyrion.app.ui
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color as AColor
+import android.graphics.Paint
+import android.graphics.Typeface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalInspectionMode
+import coil3.annotation.ExperimentalCoilApi
+import coil3.asImage
+import coil3.compose.AsyncImagePreviewHandler
+import coil3.compose.LocalAsyncImagePreviewHandler
+import com.github.takahirom.roborazzi.captureRoboImage
+import io.github.bakker.lyrion.core.model.PlayMode
+import io.github.bakker.lyrion.core.model.Player
+import io.github.bakker.lyrion.core.model.PlayerStatus
+import io.github.bakker.lyrion.core.model.ServerConfig
+import io.github.bakker.lyrion.core.model.ServerStatus
+import io.github.bakker.lyrion.core.model.ShuffleMode
+import io.github.bakker.lyrion.core.model.Track
+import io.github.bakker.lyrion.core.rpc.LibraryItem
+import io.github.bakker.lyrion.core.rpc.LibraryKind
+import io.github.bakker.lyrion.core.rpc.MusicInfo
+import io.github.bakker.lyrion.core.rpc.QueueAction
+import io.github.bakker.lyrion.core.rpc.QueueItem
+import io.github.bakker.lyrion.core.rpc.QueuePage
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * Renders the player screens with made-up data into app/build/screenshots/, so a change to the
+ * layout can be looked at without a phone. CI uploads the pictures with every build.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36], qualifiers = "w411dp-h891dp-xxhdpi-night", application = Application::class)
+class ScreenshotTest {
+
+    @Test fun nowPlaying() = shot("now-playing") { NowPlayingContent(playing, Ui, greenCover) }
+
+    @Test fun nowPlayingTeal() = shot("now-playing-teal") {
+        NowPlayingContent(playing.copy(playerStatus = status(tracks[2], 38)), Ui, tealCover)
+    }
+
+    @Test fun drawer() = shot("drawer") { NowPlayingContent(playing, Ui, greenCover, ShellPreview.Drawer) }
+
+    @Test fun volume() = shot("volume") { NowPlayingContent(playing, Ui, greenCover, ShellPreview.Volume) }
+
+    @Test fun queue() = shot("queue") { QueueContent(playing.copy(screen = Screen.Queue), Ui, greenCover) }
+
+    @Test fun browse() = shot("browse") { LibraryContent(playing.copy(screen = Screen.Library), Ui, greenCover) }
+
+    @Test fun trackInfo() = shot("track-info") { TrackInfoContent(playing.copy(screen = Screen.TrackInfo), Ui, greenCover) }
+
+    @Test fun nowPlayingLight() = shot("now-playing-light", dark = false) { NowPlayingContent(playing, Ui, greenCover) }
+
+    @OptIn(ExperimentalCoilApi::class)
+    private fun shot(name: String, dark: Boolean = true, content: @Composable () -> Unit) {
+        if (!dark) org.robolectric.RuntimeEnvironment.setQualifiers("+notnight")
+        captureRoboImage("build/screenshots/$name.png") {
+            CompositionLocalProvider(
+                LocalInspectionMode provides true,
+                LocalAsyncImagePreviewHandler provides AsyncImagePreviewHandler { request ->
+                    val key = request.data.toString()
+                    val colour = palette[(key.hashCode() and 0x7fffffff) % palette.size]
+                    fakeCover(colour, key.substringAfterLast('/').take(2).uppercase(), 150).asImage()
+                },
+            ) {
+                LyrionTheme { content() }
+            }
+        }
+    }
+
+    private companion object {
+        val palette = listOf(0xFF8DB33A, 0xFF2A7F8F, 0xFFC0392B, 0xFFE0A030, 0xFF34495E, 0xFF7D3C98).map { it.toInt() }
+
+        fun fakeCover(colour: Int, label: String, size: Int): Bitmap {
+            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp)
+            c.drawColor(colour)
+            val p = Paint(Paint.ANTI_ALIAS_FLAG)
+            p.color = AColor.WHITE
+            c.drawOval(size * 0.08f, size * 0.12f, size * 0.78f, size * 0.62f, p)
+            c.drawOval(size * 0.3f, size * 0.5f, size * 0.98f, size * 0.98f, p)
+            p.color = AColor.BLACK
+            p.typeface = Typeface.DEFAULT_BOLD
+            p.textSize = size * 0.26f
+            c.drawText(label, size * 0.18f, size * 0.46f, p)
+            return bmp
+        }
+
+        fun art(colour: Int, label: String): CoverArt {
+            val bmp = fakeCover(colour, label, 600)
+            return CoverArt(bmp.asImageBitmap(), coverColours(bmp))
+        }
+
+        val greenCover = art(0xFF8DB33A.toInt(), "70/80")
+        val tealCover = art(0xFF2A6F86.toInt(), "DL4")
+
+        val tracks = listOf(
+            Track("1", "You're the First, the One, My Everything", "Barry White", "100 NR1 Hits - vol 1", 198.0, "c1", null, false, "Various", 2007, "21"),
+            Track("2", "I Need You", "Paul Carrack", "Was Het Nu 70 of 80? vol. 3", 168.0, "c2", null, false, "Various", null, "9"),
+            Track("3", "Call of the Wind", "Xandria", "Gothic Spirits presents Dark Ladies 4", 289.0, "c3", null, false, "Ian Gillan & Tony Iommi", 2013, "8"),
+            Track("4", "Pass the Dutchie", "Musical Youth", "80's Dance Classix Top 100", 203.0, "c4", null, false, "Various", 2008, "11", 4, 5),
+            Track("5", "I Can Help", "Billy Swan", "100 NR1 Hits - vol 1", 238.0, "c5", null, false, "Various", 2007, "73"),
+            Track("6", "Twilight Of A Champion", "The The", "Infected", 262.0, "c6", null, false, null, 1986, "7"),
+            Track("7", "Surgical Strike", "Queensrÿche", "Rage for Order", 202.0, "c7", null, false, null, null, "6"),
+        )
+
+        fun status(track: Track, index: Int) = PlayerStatus(
+            playerId = "p2", playerName = "Squeezebox Touch", mode = PlayMode.Pause, isPoweredOn = true, isConnected = true,
+            position = 151.0, duration = track.duration, volume = 42, isMuted = false, queueIndex = index, queueLength = 916,
+            currentTrack = track, volumeFixed = false, shuffle = ShuffleMode.Tracks, isSynced = true,
+        )
+
+        val players = listOf(
+            Player("p1", "Lyrion Android (SM-S918B)", "squeezelite", "LYRAA", true, true, false, true, null),
+            Player("p2", "Squeezebox Touch", "fab4", "Squeezebox Touch", true, true, true, true, null),
+            Player("p3", "SqueezeliteSurface", "squeezelite", "SqueezeLite", true, false, false, true, null),
+        )
+
+        val playing = UiState(
+            screen = Screen.NowPlaying,
+            server = ServerConfig("192.168.1.10", name = "LYRION"),
+            status = ServerStatus("9.2.0", players, 4000, 2000, 60000),
+            selectedPlayerId = "p2",
+            playerStatus = status(tracks[1], 37),
+            queue = QueuePage(tracks.mapIndexed { i, t -> QueueItem(35 + i, t) }, 916, 38, 233593.0),
+            newMusic = listOf(
+                LibraryItem(LibraryKind.Album, "a1", "Ace of Spades (Expanded)", "Motörhead", "x1"),
+                LibraryItem(LibraryKind.Album, "a2", "Het beste van, volume 1", "Johan Verminnen", "x2"),
+                LibraryItem(LibraryKind.Album, "a3", "Essential: New Wave", "Various Artists", "x3"),
+                LibraryItem(LibraryKind.Album, "a4", "Infected", "The The", "x4"),
+            ),
+            libraryStack = listOf(LibraryView.Home),
+            volumes = listOf(
+                PlayerVolume("p1", "Lyrion Android (SM-S918B)", 65, false, false),
+                PlayerVolume("p2", "Squeezebox Touch", 42, false, false),
+                PlayerVolume("p3", "SqueezeliteSurface", 20, true, false),
+            ),
+            trackInfo = MusicInfo(
+                lyrics = "I need you<br>Like the flower needs the rain<br>…",
+                biography = "Paul Carrack is an English singer, songwriter and multi-instrumentalist…",
+                review = null,
+            ),
+        )
+    }
+
+    /** A stand-in for the view model: every action does nothing. */
+    private object Ui : PlayerUi {
+        override fun togglePlay() = Unit
+        override fun skipPrevious() = Unit
+        override fun skipNext() = Unit
+        override fun cycleRepeat() = Unit
+        override fun cycleShuffle() = Unit
+        override fun seekTo(seconds: Double) = Unit
+        override fun repeatState(s: UiState) = RepeatState.Queue
+        override fun showNowPlaying() = Unit
+        override fun openLibrary() = Unit
+        override fun openQueue() = Unit
+        override fun openTrackInfo() = Unit
+        override fun closeTrackInfo() = Unit
+        override fun openPlayer(playerId: String) = Unit
+        override fun togglePlayerPower(playerId: String) = Unit
+        override fun openVolumes() = Unit
+        override fun setPlayerVolume(playerId: String, volume: Int) = Unit
+        override fun togglePlayerMute(playerId: String) = Unit
+        override fun openSettings() = Unit
+        override fun openPlayerSettings() = Unit
+        override fun openServerSettings() = Unit
+        override fun refresh() = Unit
+        override fun changeServer() = Unit
+        override fun reportBug() = Unit
+        override fun artworkAuthHeader(): String? = null
+        override fun coverUrl(item: LibraryItem, size: Int) = "fake://cover/${item.title}"
+        override fun trackCoverUrl(track: Track, size: Int) = "fake://cover/${track.album}"
+        override fun libraryOpen(view: LibraryView) = Unit
+        override fun libraryBack() = Unit
+        override fun libraryRefresh() = Unit
+        override fun libraryTap(item: LibraryItem) = Unit
+        override fun queueLibraryItem(item: LibraryItem, action: QueueAction) = Unit
+        override fun playFromQueue(index: Int) = Unit
+        override fun removeFromQueueAt(index: Int) = Unit
+        override fun moveQueueItem(from: Int, to: Int) = Unit
+        override fun clearWholeQueue() = Unit
+    }
+}

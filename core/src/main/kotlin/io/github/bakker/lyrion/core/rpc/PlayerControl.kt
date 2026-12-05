@@ -22,8 +22,12 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
-/** Status tags: a artist, l album, d duration, c coverid, K artwork_url, N remote title, x remote flag. */
-private const val STATUS_TAGS = "tags:alcdKNx"
+/**
+ * Status tags: a artist, A contributors by role (albumartist), l album, c coverid, d duration,
+ * K artwork_url, N remote title, x remote flag, y year, t track number, i disc, q disc count,
+ * s artist id, e album id.
+ */
+internal const val STATUS_TAGS = "tags:aAlcdKNxytiqse"
 
 suspend fun LmsClient.playerStatus(playerId: String): PlayerStatus =
     PlayerControl.parseStatus(playerId, request(playerId, "status", "-", 1, STATUS_TAGS))
@@ -37,6 +41,10 @@ suspend fun LmsClient.previous(playerId: String) { request(playerId, "playlist",
 suspend fun LmsClient.seek(playerId: String, seconds: Double) { request(playerId, "time", PlayerControl.formatSeconds(seconds)) }
 suspend fun LmsClient.setVolume(playerId: String, volume: Int) { request(playerId, "mixer", "volume", volume.coerceIn(0, 100)) }
 suspend fun LmsClient.setMuted(playerId: String, muted: Boolean) { request(playerId, "mixer", "muting", if (muted) 1 else 0) }
+/** The volume of [playerId], 0 to 100, negative when muted (as LMS reports it). */
+suspend fun LmsClient.rawVolume(playerId: String): Int =
+    (request(playerId, "mixer", "volume", "?")["_volume"] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()?.toInt() ?: 0
+
 suspend fun LmsClient.setPower(playerId: String, on: Boolean) { request(playerId, "power", if (on) 1 else 0) }
 
 suspend fun LmsClient.setShuffle(playerId: String, mode: ShuffleMode) {
@@ -104,6 +112,7 @@ object PlayerControl {
                 .let { code -> ShuffleMode.entries.firstOrNull { it.code == code } } ?: ShuffleMode.Off,
             repeat = r.num("playlist repeat")?.toInt()
                 .let { code -> RepeatMode.entries.firstOrNull { it.code == code } } ?: RepeatMode.Off,
+            isSynced = r["sync_master"] != null || r["sync_slaves"] != null,
         )
     }
 
@@ -120,6 +129,13 @@ object PlayerControl {
             coverId = t.str("coverid")?.takeIf { it.isNotBlank() && it != "0" },
             artworkUrl = t.str("artwork_url")?.takeIf { it.isNotBlank() },
             isRemote = remote,
+            albumArtist = t.str("albumartist")?.takeIf { it.isNotBlank() },
+            year = t.num("year")?.toInt()?.takeIf { it > 0 },
+            trackNumber = t.str("tracknum")?.takeIf { it.isNotBlank() && it != "0" },
+            disc = t.num("disc")?.toInt()?.takeIf { it > 0 },
+            discCount = t.num("disccount")?.toInt()?.takeIf { it > 0 },
+            artistId = t.str("artist_id")?.substringBefore(',')?.takeIf { it.isNotBlank() },
+            albumId = t.str("album_id")?.takeIf { it.isNotBlank() },
         )
     }
 
@@ -129,8 +145,13 @@ object PlayerControl {
      */
     fun artworkUrl(config: ServerConfig, status: PlayerStatus, size: Int = 600): String? {
         val track = status.currentTrack ?: return null
+        return trackArtworkUrl(config, track, size) ?: config.baseUrl + "music/current/cover_${size}x${size}_o?player=${status.playerId}"
+    }
+
+    /** Artwork URL for any [track] (e.g. in the queue), or null when it has none of its own. */
+    fun trackArtworkUrl(config: ServerConfig, track: Track, size: Int = 150): String? {
         track.coverId?.let { return config.baseUrl + "music/$it/cover_${size}x${size}_o" }
-        val art = track.artworkUrl ?: return config.baseUrl + "music/current/cover_${size}x${size}_o?player=${status.playerId}"
+        val art = track.artworkUrl ?: return null
         return when {
             art.startsWith("http://") || art.startsWith("https://") ->
                 // Let LMS proxy and resize remote images; it also handles hosts the phone can't reach.

@@ -42,12 +42,15 @@ class QueueControlTest {
                 {"playlist index":2,"title":"Three"}]}}""",
             ),
         )
+        server.enqueue(MockResponse().setBody("""{"result":{"playlist duration":"233713.5"}}"""))
         val page = client.queue("p")
         assertEquals(3, page.total)
         assertEquals(1, page.currentIndex)
         assertEquals(listOf("One", "Two", "Three"), page.items.map { it.track.title })
         assertEquals(2, page.items[2].index)
-        assertEquals(listOf("status", "0", "500", "tags:alcdKNx"), sent())
+        assertEquals(listOf("status", "0", "500", "tags:aAlcdKNxytiqse"), sent())
+        assertEquals(listOf("status", "-", "1", "tags:DD"), sent())
+        assertEquals(233713.5, page.duration!!, 0.001)
     }
 
     @Test
