@@ -135,6 +135,7 @@ data class UiState(
     val pauseOnCall: Boolean = false,
     val resumeAfterCall: Boolean = true,
     val localPlayerEnabled: Boolean = false,
+    val powerOffOnCarDisconnect: Boolean = true,
     /** Hidden developer options, and the poor network they simulate. */
     val developerOptions: Boolean = false,
     val simulatedNetwork: NetworkProfile = NetworkProfile.Off,
@@ -176,6 +177,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             pauseOnCall = app.settings.pauseOnCall,
             resumeAfterCall = app.settings.resumeAfterCall,
             localPlayerEnabled = app.settings.localPlayerEnabled,
+            powerOffOnCarDisconnect = app.settings.powerOffOnCarDisconnect,
             developerOptions = app.settings.developerOptions,
             simulatedNetwork = app.settings.simulatedNetwork,
             simulatedDrops = app.settings.simulatedDrops,
@@ -512,6 +514,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun dropConnectionNow() {
         AppLog.i(TAG, "Simulated drop for 20 s")
         app.networkSimulator.dropNow(outageSeconds = 20)
+    }
+
+    fun setPowerOffOnCarDisconnect(enabled: Boolean) {
+        app.settings.powerOffOnCarDisconnect = enabled
+        _state.update { it.copy(powerOffOnCarDisconnect = enabled) }
     }
 
     fun setResumeAfterCall(enabled: Boolean) {
@@ -886,6 +893,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun togglePower() {
         val on = state.value.playerStatus?.isPoweredOn ?: return
         command { setPower(it, !on) }
+    }
+
+    /**
+     * The power button in the player list, as in lms-material. Shows the new state at once; the
+     * server's own update follows. A player synced with others leaves the group's playback, but the
+     * others keep playing unless they are set to "Power off/on with group" (Synchronize Power).
+     */
+    fun togglePlayerPower(playerId: String) {
+        val lms = client ?: return
+        val player = state.value.status?.players?.firstOrNull { it.id == playerId } ?: return
+        val on = !player.isPoweredOn
+        _state.update { s ->
+            s.copy(
+                status = s.status?.copy(
+                    players = s.status.players.map {
+                        if (it.id == playerId) it.copy(isPoweredOn = on, isPlaying = it.isPlaying && on) else it
+                    },
+                ),
+            )
+        }
+        viewModelScope.launch {
+            try {
+                lms.setPower(playerId, on)
+                if (playerId == state.value.selectedPlayerId) fetchStatus(playerId)
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Power command failed", e)
+                _state.update { it.copy(error = "Could not switch ${player.name} ${if (on) "on" else "off"}: ${e.message}") }
+            }
+            // Synced players may follow (Synchronize Power): show their new state too.
+            runCatching { lms.serverStatus() }.getOrNull()?.let { status -> _state.update { it.copy(status = status) } }
+        }
     }
 
     /** Basic-auth header for artwork requests when the server is password-protected. */

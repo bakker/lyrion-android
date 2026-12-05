@@ -60,6 +60,11 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean(KEY_LOCAL_PLAYER, false)
         set(value) = prefs.edit { putBoolean(KEY_LOCAL_PLAYER, value) }
 
+    /** Switch the phone's own player off in LMS when Android Auto disconnects. */
+    var powerOffOnCarDisconnect: Boolean
+        get() = prefs.getBoolean(KEY_POWER_OFF_ON_CAR_DISCONNECT, true)
+        set(value) = prefs.edit { putBoolean(KEY_POWER_OFF_ON_CAR_DISCONNECT, value) }
+
     /** The local player's name as set in LMS; null means the default name. */
     var localPlayerName: String?
         get() = prefs.getString(KEY_LOCAL_PLAYER_NAME, null)
@@ -122,6 +127,7 @@ class SettingsStore(context: Context) {
         const val KEY_LAST_PLAYER = "last_player"
         const val KEY_LOCAL_PLAYER = "local_player"
         const val KEY_LOCAL_PLAYER_NAME = "local_player_name"
+        const val KEY_POWER_OFF_ON_CAR_DISCONNECT = "power_off_on_car_disconnect"
         const val KEY_DEVICE_ID = "device_id"
         const val KEY_DSTM_PREFIX = "dstm_provider_"
         const val KEY_REMOTE_MODE = "remote_mode"

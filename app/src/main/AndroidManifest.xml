@@ -17,6 +17,11 @@
     <!-- Local player: keep Wi-Fi and the CPU awake while streaming with the screen off. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- Android Auto's car connection state, to switch the local player off when the car disconnects. -->
+    <queries>
+        <provider android:authorities="androidx.car.app.connection" />
+    </queries>
+
     <application
         android:name=".LyrionApp"
         android:allowBackup="true"

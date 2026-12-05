@@ -37,6 +37,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -265,14 +267,20 @@ fun PlayersScreen(state: UiState, vm: MainViewModel) {
                 if (status.players.isEmpty()) {
                     item { Text("No players are known to this server yet.", Modifier.padding(16.dp)) }
                 }
-                items(status.players, key = { it.id }) { player -> PlayerRow(player) { vm.openPlayer(player.id) } }
+                items(status.players, key = { it.id }) { player ->
+                    PlayerRow(
+                        player,
+                        onClick = { vm.openPlayer(player.id) },
+                        onTogglePower = { vm.togglePlayerPower(player.id) },
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun PlayerRow(player: Player, onClick: () -> Unit) {
+private fun PlayerRow(player: Player, onClick: () -> Unit, onTogglePower: () -> Unit) {
     val stateText = when {
         !player.isConnected -> "Disconnected"
         !player.isPoweredOn -> "Off"
@@ -281,8 +289,23 @@ private fun PlayerRow(player: Player, onClick: () -> Unit) {
     }
     ListItem(
         headlineContent = { Text(player.name) },
-        supportingContent = { Text(player.modelName ?: player.model ?: "Unknown model") },
-        trailingContent = { Text(stateText, style = MaterialTheme.typography.labelLarge) },
+        supportingContent = { Text((player.modelName ?: player.model ?: "Unknown model") + " · " + stateText) },
+        trailingContent = {
+            // As in lms-material's player list: a power button per player, dimmed while it is off.
+            if (player.isConnected && player.canPowerOff) {
+                IconButton(onClick = onTogglePower) {
+                    Icon(
+                        PlayerIcons.Power,
+                        contentDescription = (if (player.isPoweredOn) "Switch off " else "Switch on ") + player.name,
+                        tint = if (player.isPoweredOn) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                        },
+                    )
+                }
+            }
+        },
         modifier = Modifier.clickable(enabled = player.isConnected, onClick = onClick),
     )
 }
@@ -435,6 +458,24 @@ fun SettingsScreen(
                     )
                 },
                 trailingContent = { Switch(checked = state.localPlayerEnabled, onCheckedChange = changeLocalPlayer) },
+            )
+            ListItem(
+                headlineContent = { Text("Switch off when Android Auto disconnects") },
+                supportingContent = {
+                    Text(
+                        "When you leave the car, the phone's player switches off in Lyrion, so it stops instead of " +
+                            "playing on through the phone. Players it is synced with keep playing, unless LMS is set to " +
+                            "switch them off with the group. Turn this off if " +
+                            "you keep listening on headphones after a drive.",
+                    )
+                },
+                trailingContent = {
+                    Switch(
+                        checked = state.powerOffOnCarDisconnect,
+                        onCheckedChange = vm::setPowerOffOnCarDisconnect,
+                        enabled = state.localPlayerEnabled,
+                    )
+                },
             )
             if (state.developerOptions && state.simulatedNetwork != NetworkProfile.Off) {
                 Text(
