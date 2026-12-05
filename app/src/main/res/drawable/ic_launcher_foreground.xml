@@ -1,17 +1,61 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Placeholder icon: a speaker cone with sound waves. -->
+<!-- LYRAA's lyre, written by tools/branding/lyre_icon.py; edit that, not this file. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M36,46h8l12,-10v36l-12,-10h-8z" />
-    <path
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="4"
-        android:strokeLineCap="round"
-        android:fillColor="#00000000"
-        android:pathData="M63,45c4,5 4,13 0,18M69,39c8,9 8,21 0,30" />
+    <group android:pivotX="54" android:pivotY="54" android:scaleX="0.84" android:scaleY="0.84" android:translateY="2">
+        <path
+            android:pathData="M45.5,35.5 L45.5,67"
+            android:strokeColor="#E3FDC4"
+            android:strokeWidth="1.9"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M49.75,35.5 L49.75,67"
+            android:strokeColor="#E3FDC4"
+            android:strokeWidth="1.9"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M54,35.5 L54,67"
+            android:strokeColor="#E3FDC4"
+            android:strokeWidth="1.9"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M58.25,35.5 L58.25,67"
+            android:strokeColor="#E3FDC4"
+            android:strokeWidth="1.9"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M62.5,35.5 L62.5,67"
+            android:strokeColor="#E3FDC4"
+            android:strokeWidth="1.9"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M44.5,70 C35,64 29.5,54 32.5,45 C35,38 40,35.5 39,29.5 C38.4,26.2 35.2,24.6 32.6,26"
+            android:strokeColor="#E3FDC4"
+            android:strokeWidth="4.6"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M63.5,70 C73,64 78.5,54 75.5,45 C73,38 68,35.5 69,29.5 C69.6,26.2 72.8,24.6 75.4,26"
+            android:strokeColor="#E3FDC4"
+            android:strokeWidth="4.6"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M35,35.5 L73,35.5"
+            android:strokeColor="#E3FDC4"
+            android:strokeWidth="4.2"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M39.5,67 L68.5,67 C68.5,74.5 62.5,78.5 54,78.5 C45.5,78.5 39.5,74.5 39.5,67 Z"
+            android:fillColor="#E3FDC4" />
+    </group>
 </vector>

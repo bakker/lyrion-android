@@ -219,7 +219,7 @@ class LocalPlaybackService : Service() {
             connection = conn
             takePhoneVolume = true
             try {
-                conn.write(SlimProtoCodec.hello(deviceId, reconnect, CAPABILITIES))
+                conn.write(SlimProtoCodec.hello(deviceId, reconnect, CAPABILITIES + "ModelName=${getString(R.string.app_name)}"))
                 AppLog.i(TAG, "Connected to $host as ${SlimProtoCodec.playerId(deviceId)}")
                 if (stateFlow.value == State.Disconnected) stateFlow.value = State.Stopped
                 while (isActive) {
@@ -369,7 +369,7 @@ class LocalPlaybackService : Service() {
         phoneVolume.applyLmsVolume(volume)
     }
 
-    private fun playerName(): String = app.settings.localPlayerName?.trim('\u0000') ?: defaultName()
+    private fun playerName(): String = app.settings.localPlayerName?.trim('\u0000') ?: defaultName(getString(R.string.app_name))
 
     // --- Player callbacks --------------------------------------------------------------------
 
@@ -506,7 +506,7 @@ class LocalPlaybackService : Service() {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("This phone is a Lyrion player")
             .setContentText(text)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_lyraa)
             .setContentIntent(openApp)
             .setOngoing(true)
             .setSilent(true)
@@ -535,12 +535,11 @@ class LocalPlaybackService : Service() {
         private val CAPABILITIES = listOf(
             "flc", "aac", "ogg", "mp3",
             "Model=lyrionandroid",
-            "ModelName=Lyrion Android",
             "AccuratePlayPoints=1",
             "CanHTTPS=1",
         )
 
-        fun defaultName(): String = "Lyrion Android (${Build.MODEL})"
+        fun defaultName(appName: String): String = "$appName (${Build.MODEL})"
 
         /** Starts the player if it is switched on and a server is set; call while the app is visible. */
         fun startIfEnabled(context: Context) {

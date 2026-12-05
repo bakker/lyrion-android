@@ -99,8 +99,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         if (savedInstanceState == null && LocalNetworkPermission.isMissing(this)) requestLocalNetwork()
         setContent {
-            LyrionTheme {
-                val state by viewModel.state.collectAsStateWithLifecycle()
+            val state by viewModel.state.collectAsStateWithLifecycle()
+            LyrionTheme(wallpaperColours = state.wallpaperColours) {
                 BackHandler(enabled = state.screen == Screen.BugReport) { viewModel.closeBugReport() }
                 BackHandler(enabled = state.screen == Screen.NowPlaying) { viewModel.closePlayer() }
                 BackHandler(enabled = state.screen == Screen.Queue) { viewModel.closeQueue() }

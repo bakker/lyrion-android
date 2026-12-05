@@ -134,6 +134,7 @@ data class UiState(
     val libraryMessage: String? = null,
     val pauseOnCall: Boolean = false,
     val resumeAfterCall: Boolean = true,
+    val wallpaperColours: Boolean = false,
     val localPlayerEnabled: Boolean = false,
     /** Hidden developer options, and the poor network they simulate. */
     val developerOptions: Boolean = false,
@@ -175,6 +176,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             pendingCrash = app.crashStore.pending(),
             pauseOnCall = app.settings.pauseOnCall,
             resumeAfterCall = app.settings.resumeAfterCall,
+            wallpaperColours = app.settings.wallpaperColours,
             localPlayerEnabled = app.settings.localPlayerEnabled,
             developerOptions = app.settings.developerOptions,
             simulatedNetwork = app.settings.simulatedNetwork,
@@ -517,6 +519,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setResumeAfterCall(enabled: Boolean) {
         app.settings.resumeAfterCall = enabled
         _state.update { it.copy(resumeAfterCall = enabled) }
+    }
+
+    fun setWallpaperColours(enabled: Boolean) {
+        app.settings.wallpaperColours = enabled
+        _state.update { it.copy(wallpaperColours = enabled) }
     }
 
     fun closePlayer() {
