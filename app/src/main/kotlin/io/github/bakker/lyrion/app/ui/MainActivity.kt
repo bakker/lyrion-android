@@ -102,7 +102,9 @@ class MainActivity : ComponentActivity() {
             val state by viewModel.state.collectAsStateWithLifecycle()
             LyrionTheme(wallpaperColours = state.wallpaperColours) {
                 BackHandler(enabled = state.screen == Screen.BugReport) { viewModel.closeBugReport() }
-                BackHandler(enabled = state.screen == Screen.NowPlaying) { viewModel.closePlayer() }
+                // Back on Now Playing leaves the app, as in lms-material; the player stays selected.
+                BackHandler(enabled = state.screen == Screen.NowPlaying && state.selectedPlayerId == null) { viewModel.closePlayer() }
+                BackHandler(enabled = state.screen == Screen.TrackInfo) { viewModel.closeTrackInfo() }
                 BackHandler(enabled = state.screen == Screen.Queue) { viewModel.closeQueue() }
                 BackHandler(enabled = state.screen == Screen.Library) { viewModel.libraryBack() }
                 BackHandler(enabled = state.screen == Screen.Settings) { viewModel.closeSettings() }
@@ -114,6 +116,7 @@ class MainActivity : ComponentActivity() {
                     Screen.NowPlaying -> NowPlayingScreen(state, viewModel)
                     Screen.Queue -> QueueScreen(state, viewModel)
                     Screen.Library -> LibraryScreen(state, viewModel)
+                    Screen.TrackInfo -> TrackInfoScreen(state, viewModel)
                     Screen.BugReport -> BugReportScreen(state, viewModel)
                     Screen.Settings -> SettingsScreen(state, viewModel, ::changePauseOnCall, ::changeLocalPlayer, ::openAppSettings)
                     Screen.PlayerSettings -> PlayerSettingsScreen(state, viewModel)

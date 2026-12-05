@@ -38,7 +38,40 @@ jobs:
       - name: Unit tests and debug APK
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
-        run: ./gradlew :core:test :app:assembleDebug
+        run: ./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug
+
+      - name: Upload UI screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshots-${{ github.sha }}
+          path: app/build/screenshots/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      # Also keep them on the "screenshots" branch (one folder per branch), so they can be viewed
+      # on GitHub without downloading the artifact.
+      - name: Publish UI screenshots to the screenshots branch
+        if: github.event_name == 'push' && hashFiles('app/build/screenshots/*.png') != ''
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          dir="${BRANCH//\//-}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          shots="$RUNNER_TEMP/shots"
+          if git fetch --depth=1 origin screenshots; then
+            git worktree add --detach "$shots" FETCH_HEAD
+          else
+            git worktree add --detach "$shots"
+            git -C "$shots" checkout -q --orphan screenshots-new
+            git -C "$shots" rm -rfq .
+          fi
+          rm -rf "${shots:?}/$dir" && mkdir -p "$shots/$dir"
+          cp app/build/screenshots/*.png "$shots/$dir/"
+          git -C "$shots" add -A
+          git -C "$shots" commit -qm "Screenshots of $BRANCH at ${GITHUB_SHA::7}" || exit 0
+          git -C "$shots" push origin HEAD:refs/heads/screenshots
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v7
@@ -69,4 +102,6 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: test-reports
-          path: core/build/reports/tests/
+          path: |
+            core/build/reports/tests/
+            app/build/reports/tests/

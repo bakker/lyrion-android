@@ -100,6 +100,14 @@ android {
         jniLibs.useLegacyPackaging = true
     }
 
+    testOptions {
+        unitTests {
+            // Screenshot tests (Robolectric + Roborazzi) render the real Compose UI on the JVM.
+            isIncludeAndroidResources = true
+            all { it.systemProperty("roborazzi.test.record", "true") }
+        }
+    }
+
     dependenciesInfo {
         // F-Droid asks for this block to be left out of APKs.
         includeInApk = false
@@ -143,4 +151,12 @@ dependencies {
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.datasource.okhttp)
     implementation(libs.coil.network.okhttp)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.roborazzi)
+    testImplementation(libs.roborazzi.compose)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

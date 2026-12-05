@@ -73,6 +73,12 @@ import io.github.bakker.lyrion.core.rpc.seek
 import io.github.bakker.lyrion.core.rpc.setMuted
 import io.github.bakker.lyrion.core.rpc.setPower
 import io.github.bakker.lyrion.core.rpc.setVolume
+import io.github.bakker.lyrion.core.rpc.rawVolume
+import io.github.bakker.lyrion.core.rpc.MusicInfo
+import io.github.bakker.lyrion.core.rpc.musicInfo
+import io.github.bakker.lyrion.core.model.Track
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import java.io.IOException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -82,11 +88,19 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class Screen { Setup, Players, NowPlaying, Queue, Library, BugReport, Settings, PlayerSettings, WebSettings, RemoteAccess }
+enum class Screen { Setup, Players, NowPlaying, Queue, Library, TrackInfo, BugReport, Settings, PlayerSettings, WebSettings, RemoteAccess }
+
+/** The screens framed by the player drawer and top bar, between which the player stays followed. */
+val PLAYER_SCREENS = setOf(Screen.NowPlaying, Screen.Queue, Screen.Library, Screen.TrackInfo)
+
+/** One player's volume in the volume panel. */
+data class PlayerVolume(val playerId: String, val name: String, val volume: Int, val muted: Boolean, val fixed: Boolean)
 
 /** A page in the library browser; the browser keeps a stack of these for Back. */
 sealed interface LibraryView {
     data object Home : LibraryView
+    /** Artists and releases by category, as lms-material's My Music. */
+    data object MyMusic : LibraryView
     /** One entry of the "My Music" home, such as Random Releases. */
     data class Category(val category: BrowseCategory) : LibraryView
     data class Albums(val artistId: String?, val artistName: String?) : LibraryView
@@ -149,6 +163,16 @@ data class UiState(
     val settingsMessage: String? = null,
     /** LMS's own settings pages shown in the app, and the screen to return to. */
     val webSettings: WebSettingsPage? = null,
+    /** New releases for the Browse home page; null while loading. */
+    val newMusic: List<LibraryItem>? = null,
+    /** Volumes of the connected players for the volume panel; null while loading. */
+    val volumes: List<PlayerVolume>? = null,
+    /** Lyrics, biography and review of the playing track (MAI plugin), and the track they are for. */
+    val trackInfo: MusicInfo? = null,
+    val trackInfoLoading: Boolean = false,
+    val trackInfoKey: String? = null,
+    /** The screen the info page returns to. */
+    val trackInfoReturn: Screen = Screen.NowPlaying,
 )
 
 enum class RepeatState(val label: String) {
@@ -170,7 +194,7 @@ data class WebSettingsPage(
     val isPlayer: Boolean,
 )
 
-class MainViewModel(application: Application) : AndroidViewModel(application) {
+class MainViewModel(application: Application) : AndroidViewModel(application), PlayerUi {
     private val app = application as LyrionApp
     private val _state = MutableStateFlow(
         UiState(
@@ -253,10 +277,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         endpoint = endpoint,
                         viaTailscale = app.remote.isViaTailscale(config),
                         status = status,
-                        screen = Screen.Players,
+                        // Keep the view on a refresh; otherwise open the last player, as lms-material does.
+                        screen = if (it.screen in PLAYER_SCREENS && it.selectedPlayerId != null) it.screen else Screen.Players,
                     )
                 }
                 startServerUpdates()
+                val current = state.value
+                if (current.screen in PLAYER_SCREENS && current.selectedPlayerId != null) {
+                    startPolling(current.selectedPlayerId)
+                } else if (last != null && status.players.any { p -> p.id == last && p.isConnected }) {
+                    openPlayer(last)
+                }
             } catch (e: LmsException) {
                 AppLog.w(TAG, "Server refused request", e)
                 _state.update { it.copy(connecting = false, error = e.message, screen = Screen.Setup) }
@@ -291,11 +322,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun refresh() {
+    override fun refresh() {
         state.value.server?.let { connect(it) }
     }
 
-    fun changeServer() {
+    override fun changeServer() {
         stopPolling()
         app.playback.target.value = null
         serverJob?.cancel()
@@ -356,12 +387,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Now playing ---------------------------------------------------------------------
 
-    fun openPlayer(playerId: String) {
+    override fun openPlayer(playerId: String) {
         _state.update {
-            it.copy(screen = Screen.NowPlaying, selectedPlayerId = playerId, playerStatus = null, artworkUrl = null, queue = null, dstm = null)
+            it.copy(
+                // Switching player in the drawer keeps the current view, as in lms-material.
+                screen = if (it.screen in PLAYER_SCREENS && it.selectedPlayerId != null) it.screen else Screen.NowPlaying,
+                selectedPlayerId = playerId,
+                playerStatus = null,
+                artworkUrl = null,
+                queue = null,
+                dstm = null,
+                trackInfo = null,
+                trackInfoKey = null,
+            )
         }
         startPolling(playerId)
         viewModelScope.launch { loadDstm(playerId) }
+        if (state.value.screen == Screen.Queue) viewModelScope.launch { loadQueue() }
         app.settings.lastPlayerId = playerId
         state.value.endpoint?.let { app.playback.target.value = PlaybackTarget(it, playerId) }
     }
@@ -458,12 +500,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Settings ------------------------------------------------------------------------------
 
-    fun openSettings() {
+    override fun openSettings() {
         _state.update { it.copy(screen = Screen.Settings) }
     }
 
     fun closeSettings() {
-        _state.update { it.copy(screen = if (it.status != null) Screen.Players else Screen.Setup) }
+        _state.update {
+            it.copy(
+                screen = when {
+                    it.status == null -> Screen.Setup
+                    it.selectedPlayerId != null -> Screen.NowPlaying
+                    else -> Screen.Players
+                },
+            )
+        }
     }
 
     /** Call after the Phone permission is granted (or when switching off). */
@@ -584,7 +634,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (state.value.status != null) startServerUpdates()
         val id = state.value.selectedPlayerId
-        if (id != null && state.value.screen in setOf(Screen.NowPlaying, Screen.Queue)) startPolling(id)
+        if (id != null && state.value.screen in PLAYER_SCREENS) startPolling(id)
     }
 
     private fun stopPolling() {
@@ -624,12 +674,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 error = null,
             )
         }
+        if (state.value.screen == Screen.TrackInfo) loadTrackInfo()
     }
 
     // --- Shuffle and repeat, as lms-material cycles them ----------------------------------------
 
     /** No shuffle → shuffle by track → shuffle by release → no shuffle. */
-    fun cycleShuffle() {
+    override fun cycleShuffle() {
         val current = state.value.playerStatus?.shuffle ?: return
         val next = when (current) {
             ShuffleMode.Off -> ShuffleMode.Tracks
@@ -640,7 +691,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** What the Repeat button shows; Don't Stop The Music counts as a repeat mode. */
-    fun repeatState(s: UiState): RepeatState {
+    override fun repeatState(s: UiState): RepeatState {
         val provider = s.dstm?.second
         return when {
             provider != null && provider != "0" && provider.isNotEmpty() -> RepeatState.DontStopTheMusic
@@ -651,7 +702,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** No repeat → repeat queue → Don't Stop The Music (when the plugin is on) → no repeat. */
-    fun cycleRepeat() {
+    override fun cycleRepeat() {
         val s = state.value
         val id = s.selectedPlayerId ?: return
         val dstm = s.dstm
@@ -701,7 +752,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Player and server settings -----------------------------------------------------------
 
-    fun openPlayerSettings() {
+    override fun openPlayerSettings() {
         _state.update { it.copy(screen = Screen.PlayerSettings, playerSettings = null, settingsMessage = null) }
         viewModelScope.launch { loadPlayerSettings() }
     }
@@ -759,7 +810,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Queue -----------------------------------------------------------------------------
 
-    fun openQueue() {
+    override fun openQueue() {
         _state.update { it.copy(screen = Screen.Queue) }
         viewModelScope.launch { loadQueue() }
     }
@@ -796,25 +847,124 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun playFromQueue(index: Int) = queueCommand { playQueueIndex(it, index) }
-    fun removeFromQueueAt(index: Int) = queueCommand { removeFromQueue(it, index) }
-    fun moveQueueItem(from: Int, to: Int) = queueCommand { moveInQueue(it, from, to) }
-    fun clearWholeQueue() = queueCommand { clearQueue(it) }
+    override fun playFromQueue(index: Int) = queueCommand { playQueueIndex(it, index) }
+    override fun removeFromQueueAt(index: Int) = queueCommand { removeFromQueue(it, index) }
+    override fun moveQueueItem(from: Int, to: Int) = queueCommand { moveInQueue(it, from, to) }
+    override fun clearWholeQueue() = queueCommand { clearQueue(it) }
 
     // --- Library -------------------------------------------------------------------------
 
-    fun openLibrary() {
-        _state.update { it.copy(screen = Screen.Library, libraryStack = listOf(LibraryView.Home), libraryMessage = null) }
+    /** Browse: back to Home when already there (as lms-material's tab does), else where it was left. */
+    override fun openLibrary() {
+        val s = state.value
+        val reset = s.screen == Screen.Library || s.libraryStack.isEmpty()
+        _state.update {
+            it.copy(
+                screen = Screen.Library,
+                libraryStack = if (reset) listOf(LibraryView.Home) else it.libraryStack,
+                libraryMessage = null,
+            )
+        }
+        if (reset || s.newMusic == null) loadLibrary(LibraryView.Home)
     }
 
-    fun libraryOpen(view: LibraryView) {
+    override fun libraryOpen(view: LibraryView) {
         _state.update {
             it.copy(libraryStack = it.libraryStack + view, libraryItems = null, searchResults = null, libraryMessage = null)
         }
         loadLibrary(view)
     }
 
-    fun libraryBack() {
+    override fun showNowPlaying() {
+        if (state.value.selectedPlayerId == null) return
+        _state.update { it.copy(screen = Screen.NowPlaying) }
+    }
+
+    override fun reportBug() = openBugReport()
+
+    override fun openServerSettings() = openWebSettings(null)
+
+    override fun trackCoverUrl(track: Track, size: Int): String? {
+        val cfg = state.value.endpoint ?: return null
+        return PlayerControl.trackArtworkUrl(cfg, track, size)
+    }
+
+    // --- Volume panel ------------------------------------------------------------------------
+
+    /** Reads the volume of every connected player for the volume panel. */
+    override fun openVolumes() {
+        val lms = client ?: return
+        val players = state.value.status?.players.orEmpty().filter { it.isConnected }
+        _state.update { it.copy(volumes = it.volumes?.takeIf { v -> v.size == players.size }) }
+        viewModelScope.launch {
+            val volumes = players.map { p ->
+                async {
+                    val raw = runCatching { lms.rawVolume(p.id) }.getOrNull()
+                    val fixed = p.id == state.value.selectedPlayerId && state.value.playerStatus?.volumeFixed == true
+                    PlayerVolume(p.id, p.name, kotlin.math.abs(raw ?: 0), (raw ?: 0) < 0, fixed)
+                }
+            }.awaitAll()
+            _state.update { it.copy(volumes = volumes) }
+        }
+    }
+
+    override fun setPlayerVolume(playerId: String, volume: Int) = volumeCommand(playerId) {
+        setVolume(it, volume)
+        updateVolume(playerId) { v -> v.copy(volume = volume, muted = false) }
+    }
+
+    override fun togglePlayerMute(playerId: String) {
+        val muted = state.value.volumes?.firstOrNull { it.playerId == playerId }?.muted ?: return
+        volumeCommand(playerId) {
+            setMuted(it, !muted)
+            updateVolume(playerId) { v -> v.copy(muted = !muted) }
+        }
+    }
+
+    private fun updateVolume(playerId: String, change: (PlayerVolume) -> PlayerVolume) {
+        _state.update { s -> s.copy(volumes = s.volumes?.map { if (it.playerId == playerId) change(it) else it }) }
+    }
+
+    private fun volumeCommand(playerId: String, block: suspend LmsClient.(String) -> Unit) {
+        val lms = client ?: return
+        viewModelScope.launch {
+            try {
+                lms.block(playerId)
+                if (playerId == state.value.selectedPlayerId) fetchStatus(playerId)
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Volume command failed", e)
+                _state.update { it.copy(error = "Could not change the volume: ${e.message}") }
+            }
+        }
+    }
+
+    // --- Track info (Music and Artist Information plugin) ----------------------------------------
+
+    override fun openTrackInfo() {
+        _state.update {
+            it.copy(screen = Screen.TrackInfo, trackInfoReturn = if (it.screen == Screen.TrackInfo) it.trackInfoReturn else it.screen)
+        }
+        loadTrackInfo()
+    }
+
+    override fun closeTrackInfo() {
+        _state.update { it.copy(screen = it.trackInfoReturn) }
+    }
+
+    private fun loadTrackInfo() {
+        val lms = client ?: return
+        val id = state.value.selectedPlayerId ?: return
+        val track = state.value.playerStatus?.currentTrack ?: return
+        val key = "${track.id}|${track.title}|${track.artist}"
+        if (state.value.trackInfoKey == key) return
+        _state.update { it.copy(trackInfo = null, trackInfoLoading = true, trackInfoKey = key) }
+        viewModelScope.launch {
+            val info = lms.musicInfo(id, track)
+            if (state.value.trackInfoKey == key) _state.update { it.copy(trackInfo = info, trackInfoLoading = false) }
+        }
+    }
+
+    override fun libraryBack() {
         val stack = state.value.libraryStack.dropLast(1)
         if (stack.isEmpty()) {
             _state.update { it.copy(screen = Screen.NowPlaying, libraryStack = emptyList()) }
@@ -825,21 +975,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Loads the current library page again, e.g. for a new set of random releases. */
-    fun libraryRefresh() {
+    override fun libraryRefresh() {
         val view = state.value.libraryStack.lastOrNull() ?: return
         _state.update { it.copy(libraryItems = null, libraryMessage = null) }
         loadLibrary(view)
     }
 
     /** Opens an artist, album or work; plays a track. */
-    fun libraryTap(item: LibraryItem) = when (item.kind) {
+    override fun libraryTap(item: LibraryItem) = when (item.kind) {
         LibraryKind.Artist -> libraryOpen(LibraryView.Albums(item.id, item.title))
         LibraryKind.Work -> libraryOpen(LibraryView.WorkAlbums(item))
         LibraryKind.Album -> libraryOpen(LibraryView.Tracks(item))
         LibraryKind.Track -> queueLibraryItem(item, QueueAction.Play)
     }
 
-    fun queueLibraryItem(item: LibraryItem, action: QueueAction) {
+    override fun queueLibraryItem(item: LibraryItem, action: QueueAction) {
         val lms = client ?: return
         val id = state.value.selectedPlayerId ?: return
         viewModelScope.launch {
@@ -864,7 +1014,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 when (view) {
-                    LibraryView.Home -> Unit
+                    LibraryView.Home -> _state.update { it.copy(newMusic = lms.browse(BrowseCategory.NewMusic, count = 25).items) }
+                    LibraryView.MyMusic -> Unit
                     is LibraryView.Category -> _state.update { it.copy(libraryItems = lms.browse(view.category).items) }
                     is LibraryView.WorkAlbums -> _state.update { it.copy(libraryItems = lms.workAlbums(view.work).items) }
                     is LibraryView.Albums -> _state.update { it.copy(libraryItems = lms.albums(view.artistId).items) }
@@ -878,20 +1029,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun coverUrl(item: LibraryItem, size: Int = 150): String? {
+    override fun coverUrl(item: LibraryItem, size: Int): String? {
         val cfg = state.value.endpoint ?: return null
         val art = item.artworkId ?: return null
         return io.github.bakker.lyrion.core.rpc.Library.coverUrl(cfg, art, size)
     }
 
-    fun togglePlay() {
+    override fun togglePlay() {
         val mode = state.value.playerStatus?.mode ?: return
         command { playPause(it, mode) }
     }
 
-    fun skipNext() = command { next(it) }
-    fun skipPrevious() = command { previous(it) }
-    fun seekTo(seconds: Double) = command { seek(it, seconds) }
+    override fun skipNext() = command { next(it) }
+    override fun skipPrevious() = command { previous(it) }
+    override fun seekTo(seconds: Double) = command { seek(it, seconds) }
     fun changeVolume(volume: Int) = command { setVolume(it, volume) }
     fun toggleMute() {
         val muted = state.value.playerStatus?.isMuted ?: return
@@ -907,7 +1058,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * server's own update follows. A player synced with others leaves the group's playback, but the
      * others keep playing unless they are set to "Power off/on with group" (Synchronize Power).
      */
-    fun togglePlayerPower(playerId: String) {
+    override fun togglePlayerPower(playerId: String) {
         val lms = client ?: return
         val player = state.value.status?.players?.firstOrNull { it.id == playerId } ?: return
         val on = !player.isPoweredOn
@@ -934,7 +1085,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Basic-auth header for artwork requests when the server is password-protected. */
-    fun artworkAuthHeader(): String? {
+    override fun artworkAuthHeader(): String? {
         val cfg = state.value.server ?: return null
         val user = cfg.username
         return if (user.isNullOrEmpty()) null else okhttp3.Credentials.basic(user, cfg.password.orEmpty())

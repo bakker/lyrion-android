@@ -23,6 +23,18 @@ data class Track(
     /** Artwork URL for remote tracks; may be absolute or relative to the server. */
     val artworkUrl: String?,
     val isRemote: Boolean,
+    /** Album artist, when the server reports one (tag A). */
+    val albumArtist: String? = null,
+    /** Release year, null or 0 when unknown (tag y). */
+    val year: Int? = null,
+    /** Track number on its release, e.g. "4.11" for disc 4 track 11 is built by the UI (tag t). */
+    val trackNumber: String? = null,
+    /** Disc number, when the release has more than one disc (tags i and q). */
+    val disc: Int? = null,
+    val discCount: Int? = null,
+    /** Library ids of the artist and album, for the info page (tags s and e). */
+    val artistId: String? = null,
+    val albumId: String? = null,
 )
 
 /** Snapshot of one player's state. */
@@ -45,6 +57,8 @@ data class PlayerStatus(
     val volumeFixed: Boolean,
     val shuffle: ShuffleMode = ShuffleMode.Off,
     val repeat: RepeatMode = RepeatMode.Off,
+    /** True when this player is in a sync group. */
+    val isSynced: Boolean = false,
 )
 
 /** LMS "playlist shuffle": 0 off, 1 by track, 2 by release (album). */

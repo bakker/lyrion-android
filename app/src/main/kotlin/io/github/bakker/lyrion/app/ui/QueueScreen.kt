@@ -10,100 +10,127 @@
 
 package io.github.bakker.lyrion.app.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.bakker.lyrion.core.model.ShuffleMode
+import io.github.bakker.lyrion.core.rpc.QueueItem
+import kotlinx.coroutines.launch
 
 @Composable
 fun QueueScreen(state: UiState, vm: MainViewModel) {
+    val cover = rememberCover(state.artworkUrl, vm.artworkAuthHeader())
+    QueueContent(state, vm, cover)
+}
+
+/** lms-material's play queue: count and length, repeat/shuffle/clear, three-line rows. */
+@Composable
+fun QueueContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
     val page = state.queue
+    val status = state.playerStatus
     var confirmClear by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val chrome = LocalChrome.current
 
-    // Bring the current track into view when the queue first loads.
-    LaunchedEffect(page != null) {
-        val loaded = page ?: return@LaunchedEffect
-        val current = loaded.currentIndex ?: return@LaunchedEffect
-        val pos = loaded.items.indexOfFirst { it.index == current }
-        if (pos > 2) listState.scrollToItem(pos - 2)
+    fun scrollToCurrent(animate: Boolean) {
+        val loaded = page ?: return
+        val pos = loaded.items.indexOfFirst { it.index == loaded.currentIndex }
+        if (pos < 0) return
+        scope.launch { if (animate) listState.animateScrollToItem((pos - 2).coerceAtLeast(0)) else listState.scrollToItem((pos - 2).coerceAtLeast(0)) }
     }
+    // Bring the current track into view when the queue first loads.
+    LaunchedEffect(page != null) { scrollToCurrent(animate = false) }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(if (page != null) "Queue (${page.total})" else "Queue") },
-                navigationIcon = { TextButton(onClick = vm::closeQueue) { Text("Back") } },
-                actions = {
-                    if (page != null && page.total > 0) TextButton(onClick = { confirmClear = true }) { Text("Clear") }
-                },
-            )
-        },
-    ) { padding ->
+    PlayerShell(
+        state,
+        ui,
+        cover,
+        bottomBar = { MiniPlayer(state, ui, cover, PlayerIcons.LibraryMusic, "Browse", ui::openLibrary) },
+    ) {
+        val repeat = ui.repeatState(state)
+        SubToolbar(
+            title = when {
+                page == null -> "Queue"
+                page.total == 1 -> "1 Track"
+                else -> "${page.total} Tracks"
+            },
+            subtitle = page?.duration?.let(::formatTime) ?: "",
+        ) {
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(PlayerIcons.MoreVert, contentDescription = "More") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Scroll to current track") }, onClick = { menu = false; scrollToCurrent(animate = true) })
+                }
+            }
+            if (status != null) {
+                ModeButton(
+                    icon = if (repeat == RepeatState.Track) PlayerIcons.RepeatOne else PlayerIcons.Repeat,
+                    symbol = if (repeat == RepeatState.DontStopTheMusic) "∞" else null,
+                    on = repeat != RepeatState.Off,
+                    caption = null,
+                    description = repeat.label,
+                    onClick = ui::cycleRepeat,
+                    size = 24,
+                )
+                ModeButton(
+                    icon = PlayerIcons.Shuffle,
+                    symbol = null,
+                    on = status.shuffle != ShuffleMode.Off,
+                    caption = if (status.shuffle == ShuffleMode.Releases) "releases" else null,
+                    description = "Shuffle: " + status.shuffle.name.lowercase(),
+                    onClick = ui::cycleShuffle,
+                    size = 24,
+                )
+            }
+            IconButton(onClick = { confirmClear = true }, enabled = page != null && page.total > 0) {
+                Icon(PlayerIcons.PlaylistRemove, contentDescription = "Clear the queue")
+            }
+        }
         when {
-            page == null -> Text("Loading…", Modifier.padding(padding).padding(16.dp))
-            page.items.isEmpty() -> Text("The queue is empty.", Modifier.padding(padding).padding(16.dp))
-            else -> LazyColumn(Modifier.padding(padding).fillMaxSize(), state = listState) {
+            page == null -> Text("Loading…", Modifier.padding(16.dp))
+            page.items.isEmpty() -> Text("The queue is empty.", Modifier.padding(16.dp))
+            else -> LazyColumn(Modifier.fillMaxSize(), state = listState) {
+                val last = page.items.last().index
                 items(page.items, key = { it.index }) { item ->
-                    val isCurrent = item.index == page.currentIndex
-                    val last = page.items.last().index
-                    ListItem(
-                        headlineContent = {
-                            Text(
-                                item.track.title,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                fontWeight = if (isCurrent) FontWeight.Bold else null,
-                            )
-                        },
-                        supportingContent = {
-                            Text(
-                                listOfNotNull(item.track.artist, item.track.album).joinToString(" · "),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                        leadingContent = { Text("${item.index + 1}", style = MaterialTheme.typography.labelLarge) },
-                        trailingContent = {
-                            Row {
-                                if (item.index > 0) {
-                                    TextButton(onClick = { vm.moveQueueItem(item.index, item.index - 1) }) { Text("Up") }
-                                }
-                                if (item.index < last) {
-                                    TextButton(onClick = { vm.moveQueueItem(item.index, item.index + 1) }) { Text("Down") }
-                                }
-                                TextButton(onClick = { vm.removeFromQueueAt(item.index) }) { Text("Remove") }
-                            }
-                        },
-                        colors = if (isCurrent) {
-                            ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
-                        } else {
-                            ListItemDefaults.colors()
-                        },
-                        modifier = Modifier.clickable { vm.playFromQueue(item.index) },
-                    )
+                    QueueRow(item, current = item.index == page.currentIndex, last = last, ui = ui, accent = chrome.accent)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
                 }
             }
         }
@@ -117,10 +144,80 @@ fun QueueScreen(state: UiState, vm: MainViewModel) {
             confirmButton = {
                 TextButton(onClick = {
                     confirmClear = false
-                    vm.clearWholeQueue()
+                    ui.clearWholeQueue()
                 }) { Text("Clear") }
             },
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } },
         )
+    }
+}
+
+@Composable
+private fun QueueRow(item: QueueItem, current: Boolean, last: Int, ui: PlayerUi, accent: androidx.compose.ui.graphics.Color) {
+    val track = item.track
+    var menu by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth()
+            .background(if (current) accent.copy(alpha = 0.28f) else androidx.compose.ui.graphics.Color.Transparent)
+            .clickable { ui.playFromQueue(item.index) }
+            .padding(start = 4.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(76.dp).clip(RoundedCornerShape(3.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+            CoverImage(ui.trackCoverUrl(track, 150), ui.artworkAuthHeader(), Modifier.fillMaxSize())
+            if (current) {
+                Icon(
+                    PlayerIcons.PlayCircle,
+                    contentDescription = "Playing",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(22.dp)
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.6f), CircleShape),
+                )
+            }
+        }
+        Column(Modifier.weight(1f).padding(start = 8.dp)) {
+            Text(
+                listOfNotNull(trackNumberLabel(track), track.title).joinToString(" • "),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = if (current) FontWeight.SemiBold else null,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    listOfNotNull(track.artist, track.albumArtist?.takeIf { it != track.artist }).joinToString(" • "),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                track.duration?.let {
+                    Text(formatTime(it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Text(
+                (track.album ?: "") + (track.year?.let { " ($it)" } ?: ""),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Box {
+            IconButton(onClick = { menu = true }, modifier = Modifier.size(width = 32.dp, height = 48.dp)) {
+                Icon(PlayerIcons.MoreVert, contentDescription = "Actions for ${track.title}", modifier = Modifier.size(20.dp))
+            }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text("Play now") }, onClick = { menu = false; ui.playFromQueue(item.index) })
+                if (item.index > 0) {
+                    DropdownMenuItem(text = { Text("Move up") }, onClick = { menu = false; ui.moveQueueItem(item.index, item.index - 1) })
+                }
+                if (item.index < last) {
+                    DropdownMenuItem(text = { Text("Move down") }, onClick = { menu = false; ui.moveQueueItem(item.index, item.index + 1) })
+                }
+                DropdownMenuItem(text = { Text("Remove from queue") }, onClick = { menu = false; ui.removeFromQueueAt(item.index) })
+            }
+        }
     }
 }
