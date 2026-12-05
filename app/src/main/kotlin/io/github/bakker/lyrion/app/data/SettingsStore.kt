@@ -50,6 +50,11 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean(KEY_RESUME_AFTER_CALL, true)
         set(value) = prefs.edit { putBoolean(KEY_RESUME_AFTER_CALL, value) }
 
+    /** Follow the wallpaper's colours (Material You) instead of Lyrion's own. Android 12 and later. */
+    var wallpaperColours: Boolean
+        get() = prefs.getBoolean(KEY_WALLPAPER_COLOURS, false)
+        set(value) = prefs.edit { putBoolean(KEY_WALLPAPER_COLOURS, value) }
+
     /** The player last opened, so notification controls work again after a restart. */
     var lastPlayerId: String?
         get() = prefs.getString(KEY_LAST_PLAYER, null)
@@ -119,6 +124,7 @@ class SettingsStore(context: Context) {
         const val KEY_NAME = "server_name"
         const val KEY_PAUSE_ON_CALL = "pause_on_call"
         const val KEY_RESUME_AFTER_CALL = "resume_after_call"
+        const val KEY_WALLPAPER_COLOURS = "wallpaper_colours"
         const val KEY_LAST_PLAYER = "last_player"
         const val KEY_LOCAL_PLAYER = "local_player"
         const val KEY_LOCAL_PLAYER_NAME = "local_player_name"

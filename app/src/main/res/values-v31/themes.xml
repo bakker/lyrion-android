@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Window theme only; the UI itself is themed by Compose Material 3. -->
+    <style name="Theme.Lyrion" parent="android:Theme.Material.NoActionBar">
+        <!-- Launch splash: the lyre on Lyrion black, not the system's default colour. -->
+        <item name="android:windowSplashScreenBackground">@color/lyrion_black</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/lyrion_black</item>
+    </style>
+</resources>
