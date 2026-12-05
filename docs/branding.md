@@ -3,7 +3,8 @@
 **Name:** LYRAA (say "lyra"; the second A is silent), suggested by the Lyrion community. The name
 lives in one place, `app_name` in `app/src/main/res/values/strings.xml`; the launcher label, the
 local player's default name and model name in LMS, and bug report subjects all read it from there.
-The application ID stays `io.github.bakker.lyrion`.
+The application ID is `io.github.bakker.lyraa` (`.debug` added for debug builds); the Kotlin
+packages keep the `io.github.bakker.lyrion` namespace, which users never see.
 
 **Icon:** a lyre, the instrument the name comes from, drawn in Lyrion's own colours: the logo's
 pale green on its black tile. `tools/branding/lyre_icon.py` writes every icon drawable from one

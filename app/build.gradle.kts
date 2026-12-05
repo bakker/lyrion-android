@@ -31,7 +31,7 @@ android {
     compileSdkMinor = 2
 
     defaultConfig {
-        applicationId = "io.github.bakker.lyrion"
+        applicationId = "io.github.bakker.lyraa"
         minSdk = 26
         targetSdk = 37
         versionCode = appVersionCode
