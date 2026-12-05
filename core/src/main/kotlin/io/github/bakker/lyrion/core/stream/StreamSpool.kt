@@ -121,6 +121,33 @@ class StreamSpool(
         return n
     }
 
+    /**
+     * Reads stored bytes without moving the reader on, to compare a resumed download with what
+     * arrived before. Returns false when that part is no longer stored.
+     */
+    fun peek(position: Long, buffer: ByteArray, len: Int): Boolean {
+        lock.withLock {
+            if (position < firstSegment * segmentSize || position + len > written) return false
+        }
+        var done = 0
+        while (done < len) {
+            val pos = position + done
+            val segment = pos / segmentSize
+            val inSegment = pos - segment * segmentSize
+            val n = minOf((len - done).toLong(), segmentSize - inSegment).toInt()
+            try {
+                RandomAccessFile(segmentFile(segment), "r").use { file ->
+                    file.seek(inSegment)
+                    file.readFully(buffer, done, n)
+                }
+            } catch (_: IOException) {
+                return false
+            }
+            done += n
+        }
+        return true
+    }
+
     /** Stops the download and any waiting reader, and deletes the files. */
     fun cancel() {
         lock.withLock {

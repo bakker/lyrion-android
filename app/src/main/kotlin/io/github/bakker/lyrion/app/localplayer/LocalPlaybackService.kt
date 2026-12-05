@@ -33,6 +33,7 @@ import io.github.bakker.lyrion.app.R
 import io.github.bakker.lyrion.app.ui.MainActivity
 import io.github.bakker.lyrion.core.rpc.LmsClient
 import io.github.bakker.lyrion.core.rpc.pause
+import io.github.bakker.lyrion.core.rpc.playingAndNextTrackIds
 import io.github.bakker.lyrion.core.rpc.setVolume
 import io.github.bakker.lyrion.core.slimproto.CommandPacket
 import io.github.bakker.lyrion.core.slimproto.PlayerReport
@@ -61,6 +62,9 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import okhttp3.Credentials
+import okhttp3.Request
 import okhttp3.Response
 
 /**
@@ -109,6 +113,7 @@ class LocalPlaybackService : Service() {
             onDecoderLoadFinished = { onStreamDownloaded() },
             onStreamDownloaded = { onStreamDownloaded() },
             networkSimulator = app.networkSimulator,
+            resumeFrom = { playing -> resumeRequest(playing) },
             // STMd goes out when the download finishes (see onStreamDownloaded). Sending it again
             // at the decoder's end of stream would arrive after LMS already sent the next track
             // and make it start streaming the one after that.
@@ -440,6 +445,22 @@ class LocalPlaybackService : Service() {
         if (streamEnded) {
             sendDecoderReadyNow()
             sendStatus(StatusType.AudioUnderrun)
+        }
+    }
+
+    /**
+     * A stream from LMS broke off. LMS's stream can't be picked up mid-way, but a library track can
+     * be fetched again from where it broke through LMS's download URL. The download checks that the
+     * bytes match, so a transcoded stream (whose bytes differ from the file) is never mixed up.
+     */
+    private fun resumeRequest(playing: Boolean): Request.Builder? = runBlocking {
+        val client = lms ?: throw IOException("Not connected to the server")
+        val ids = client.playingAndNextTrackIds(SlimProtoCodec.playerId(deviceId))
+        val id = ids.getOrNull(if (playing) 0 else 1) ?: return@runBlocking null
+        val config = client.config
+        Request.Builder().url(config.baseUrl + "music/$id/download").apply {
+            val user = config.username
+            if (!user.isNullOrEmpty()) header("Authorization", Credentials.basic(user, config.password.orEmpty()))
         }
     }
 
