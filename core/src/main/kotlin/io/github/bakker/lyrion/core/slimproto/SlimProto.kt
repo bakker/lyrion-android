@@ -326,25 +326,48 @@ class SlimProtoConnection private constructor(private val socket: Socket) : Clos
     private val source = socket.source().buffer()
     private val sink = socket.sink().buffer()
 
-    /** Reads the next packet body; fails when the socket times out or closes. */
+    @Volatile
+    private var closed = false
+
+    /**
+     * Reads the next packet body; fails with an [IOException] when the socket times out or closes.
+     * The connection can be closed from another coroutine (a failed send, a route change) while a
+     * read is waiting; okio then reports "closed" as an IllegalStateException, which is the same
+     * lost connection and must not crash the app.
+     */
     suspend fun readPacket(): ByteArray = withContext(Dispatchers.IO) {
-        synchronized(source) {
-            val len = source.readShort().toInt() and 0xFFFF
-            source.readByteArray(len.toLong())
+        ioOrClosed {
+            synchronized(source) {
+                val len = source.readShort().toInt() and 0xFFFF
+                source.readByteArray(len.toLong())
+            }
         }
     }
 
     suspend fun write(frame: ByteArray) = withContext(Dispatchers.IO) {
-        synchronized(sink) {
-            sink.write(frame)
-            sink.flush()
+        ioOrClosed {
+            synchronized(sink) {
+                sink.write(frame)
+                sink.flush()
+            }
+        }
+    }
+
+    private inline fun <T> ioOrClosed(block: () -> T): T {
+        if (closed) throw IOException("Connection closed")
+        return try {
+            block()
+        } catch (e: IllegalStateException) {
+            if (closed) throw IOException("Connection closed", e) else throw e
         }
     }
 
     override fun close() {
+        closed = true
+        // Closing the socket first wakes a blocked read with a SocketException.
+        runCatching { socket.close() }
         runCatching { sink.close() }
         runCatching { source.close() }
-        runCatching { socket.close() }
     }
 
     companion object {
