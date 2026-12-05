@@ -369,6 +369,7 @@ class LocalPlaybackService : Service() {
      * whatever LMS thinks it is doing: LMS only pauses or stops a player it believes is playing,
      * so a phone that plays while LMS has it as paused or stopped would otherwise play on.
      * Switching on again starts nothing here; LMS resumes as the player's settings say.
+     * LMS fades out before it pauses, so this usually arrives just before the pause itself.
      */
     private fun onAudioEnable(enabled: Boolean) {
         if (enabled) {
@@ -376,7 +377,7 @@ class LocalPlaybackService : Service() {
             return
         }
         if (player.readyForPlaybackOrBuffering && !player.paused) {
-            AppLog.i(TAG, "Switched off in LMS while still playing; pausing")
+            AppLog.i(TAG, "Switched off in LMS; pausing")
             player.paused = true
         } else {
             AppLog.i(TAG, "Switched off in LMS")
