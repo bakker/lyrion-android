@@ -32,8 +32,6 @@ import io.github.bakker.lyrion.app.LyrionApp
 import io.github.bakker.lyrion.app.R
 import io.github.bakker.lyrion.app.ui.MainActivity
 import io.github.bakker.lyrion.core.rpc.LmsClient
-import io.github.bakker.lyrion.core.rpc.setPower
-import io.github.bakker.lyrion.app.playback.CarConnectionMonitor
 import io.github.bakker.lyrion.core.rpc.pause
 import io.github.bakker.lyrion.core.rpc.playingAndNextTrackIds
 import io.github.bakker.lyrion.core.rpc.setVolume
@@ -98,7 +96,6 @@ class LocalPlaybackService : Service() {
     private var takePhoneVolume = true
     private val volumeToLms = MutableStateFlow<Int?>(null)
     private var removeDropListener: () -> Unit = {}
-    private lateinit var carConnection: CarConnectionMonitor
 
     override fun onCreate() {
         super.onCreate()
@@ -129,8 +126,6 @@ class LocalPlaybackService : Service() {
         removeDropListener = app.networkSimulator.onDrop { connection?.close() }
         phoneVolume = PhoneVolume(this) { volume -> volumeToLms.value = volume }
         phoneVolume.start()
-        carConnection = CarConnectionMonitor(this, scope) { connected -> if (!connected) onCarDisconnected() }
-        carConnection.start()
         scope.launch {
             // Holding a volume key fires many changes; only the latest one needs to reach LMS.
             volumeToLms.filterNotNull().debounce(150.milliseconds).collectLatest { volume ->
@@ -181,7 +176,6 @@ class LocalPlaybackService : Service() {
             conn?.close()
         }
         removeDropListener()
-        carConnection.stop()
         phoneVolume.stop()
         player.release()
         scope.cancel()
@@ -426,32 +420,6 @@ class LocalPlaybackService : Service() {
     private fun onPlaybackAdvancedToNextTrack() = send {
         sendStatus(StatusType.TrackStarted)
         sentTrackStartStatus = true
-    }
-
-    /**
-     * Android Auto disconnected: switch this player off in LMS, if that setting is on. If the phone
-     * is synced with players at home, LMS just drops it from the group's playback and the others go
-     * on, unless they are set to "Power off/on with group". Retries for a while, because leaving the
-     * car often moves the phone from mobile data to Wi-Fi at the same moment.
-     */
-    private fun onCarDisconnected() {
-        if (!app.settings.powerOffOnCarDisconnect) return
-        val id = SlimProtoCodec.playerId(deviceId)
-        scope.launch {
-            repeat(6) { attempt ->
-                val client = lms
-                if (client != null) {
-                    try {
-                        client.setPower(id, false)
-                        AppLog.i(TAG, "Android Auto disconnected: switched the phone's player off")
-                        return@launch
-                    } catch (e: IOException) {
-                        AppLog.w(TAG, "Could not switch off after Android Auto (try ${attempt + 1}): ${e.message}")
-                    }
-                }
-                delay(5.seconds)
-            }
-        }
     }
 
     /** Another app took the audio or headphones were unplugged: pause in LMS too. */

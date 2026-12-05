@@ -11,6 +11,7 @@ package io.github.bakker.lyrion.app
 import android.app.Application
 import android.util.Log
 import io.github.bakker.lyrion.app.data.SettingsStore
+import io.github.bakker.lyrion.app.playback.CarPower
 import io.github.bakker.lyrion.app.playback.PlaybackHub
 import io.github.bakker.lyrion.app.remote.RemoteAccess
 import kotlinx.coroutines.CoroutineScope
@@ -72,6 +73,8 @@ class LyrionApp : Application() {
         crashStore = CrashStore(filesDir.resolve("crash")).also { it.install(AppLog.buffer) }
         AppLog.i("App", "Started ${BuildConfig.VERSION_NAME} (${BuildConfig.BUILD_TYPE})")
         remote = RemoteAccess(this, settings)
+        // Android Auto connects or disconnects: switch the phone's own player on or off.
+        CarPower(this, appScope).start()
         // When the route changes (home Wi-Fi to mobile data in Auto), notification and car
         // controls follow, even with the app closed.
         appScope.launch {

@@ -26,7 +26,8 @@ import kotlinx.coroutines.withContext
  *
  * Reads the same state as androidx.car.app's CarConnection, without that library: Android Auto
  * publishes it through the "androidx.car.app.connection" content provider and announces changes
- * with a broadcast. Runs only while its owner (the local player service) is alive.
+ * with a broadcast. Runs while the app's process is alive; Android Auto starts it when it binds
+ * the playback service.
  */
 class CarConnectionMonitor(
     context: Context,
@@ -66,8 +67,8 @@ class CarConnectionMonitor(
             connected = now
             if (before == now) return@launch
             AppLog.i(TAG, if (now) "Connected to a car (type $type)" else "Not connected to a car")
-            // The first reading only sets the starting point.
-            if (before != null) onConnectedChanged(now)
+            // A first reading of "connected" counts: Android Auto may be what started the app.
+            if (before != null || now) onConnectedChanged(now)
         }
     }
 

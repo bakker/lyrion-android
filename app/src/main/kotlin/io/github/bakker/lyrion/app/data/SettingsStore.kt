@@ -65,7 +65,7 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean(KEY_LOCAL_PLAYER, false)
         set(value) = prefs.edit { putBoolean(KEY_LOCAL_PLAYER, value) }
 
-    /** Switch the phone's own player off in LMS when Android Auto disconnects. */
+    /** Switch the phone's own player on in LMS when Android Auto connects, and off when it disconnects. */
     var powerOffOnCarDisconnect: Boolean
         get() = prefs.getBoolean(KEY_POWER_OFF_ON_CAR_DISCONNECT, true)
         set(value) = prefs.edit { putBoolean(KEY_POWER_OFF_ON_CAR_DISCONNECT, value) }
