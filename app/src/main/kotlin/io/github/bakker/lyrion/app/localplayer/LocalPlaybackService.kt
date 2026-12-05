@@ -459,9 +459,8 @@ class LocalPlaybackService : Service() {
         val id = ids.getOrNull(if (playing) 0 else 1) ?: return@runBlocking null
         val config = client.config
         Request.Builder().url(config.baseUrl + "music/$id/download").apply {
-            if (!config.username.isNullOrEmpty()) {
-                header("Authorization", Credentials.basic(config.username, config.password.orEmpty()))
-            }
+            val user = config.username
+            if (!user.isNullOrEmpty()) header("Authorization", Credentials.basic(user, config.password.orEmpty()))
         }
     }
 
