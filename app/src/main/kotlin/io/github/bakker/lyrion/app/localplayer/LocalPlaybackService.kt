@@ -290,7 +290,7 @@ class LocalPlaybackService : Service() {
 
     private suspend fun handleCommand(command: CommandPacket) {
         when (command) {
-            is CommandPacket.AudioEnable -> Unit
+            is CommandPacket.AudioEnable -> onAudioEnable(command.dacEnable || command.spdifEnable)
 
             is CommandPacket.AudioGain -> onAudioGain(command.volume)
 
@@ -323,6 +323,7 @@ class LocalPlaybackService : Service() {
                     delay(interval)
                     player.paused = false
                 } else {
+                    AppLog.i(TAG, "LMS paused playback")
                     sendStatus(StatusType.StreamingPaused)
                 }
             }
@@ -338,7 +339,12 @@ class LocalPlaybackService : Service() {
 
             is CommandPacket.StreamSkipAhead -> player.skipAhead(command.skipOverInterval)
 
-            is CommandPacket.StreamStop, is CommandPacket.StreamFlush -> player.stop()
+            is CommandPacket.StreamStop -> {
+                if (player.readyForPlaybackOrBuffering) AppLog.i(TAG, "LMS stopped playback")
+                player.stop()
+            }
+
+            is CommandPacket.StreamFlush -> player.stop()
 
             is CommandPacket.StreamStatus -> sendStatus(StatusType.Timer(command.timestamp))
 
@@ -354,6 +360,27 @@ class LocalPlaybackService : Service() {
             }
 
             is CommandPacket.Other -> Unit
+        }
+    }
+
+    /**
+     * LMS switches the audio outputs off when the player is switched off, and on again when it is
+     * switched on. Like squeezelite, which stops its output on "aude 0", the phone goes quiet
+     * whatever LMS thinks it is doing: LMS only pauses or stops a player it believes is playing,
+     * so a phone that plays while LMS has it as paused or stopped would otherwise play on.
+     * Switching on again starts nothing here; LMS resumes as the player's settings say.
+     * LMS fades out before it pauses, so this usually arrives just before the pause itself.
+     */
+    private fun onAudioEnable(enabled: Boolean) {
+        if (enabled) {
+            AppLog.i(TAG, "Switched on in LMS")
+            return
+        }
+        if (player.readyForPlaybackOrBuffering && !player.paused) {
+            AppLog.i(TAG, "Switched off in LMS; pausing")
+            player.paused = true
+        } else {
+            AppLog.i(TAG, "Switched off in LMS")
         }
     }
 
