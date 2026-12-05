@@ -54,6 +54,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -86,6 +87,13 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -266,7 +274,7 @@ fun PlayerShell(
     val scope = rememberCoroutineScope()
     var volumesOpen by remember { mutableStateOf(preview == ShellPreview.Volume) }
     val chrome = chromeColours(cover)
-    CompositionLocalProvider(LocalChrome provides chrome) {
+    CompositionLocalProvider(LocalChrome provides chrome, LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
         ModalNavigationDrawer(
             drawerState = drawer,
             drawerContent = {
@@ -305,7 +313,7 @@ private fun PlayerTopBar(state: UiState, onMenu: () -> Unit, onVolume: () -> Uni
         Modifier.fillMaxWidth().background(chrome.bar.copy(alpha = 0.92f)).statusBarsPadding().height(56.dp),
     ) {
         Row(
-            Modifier.align(Alignment.CenterStart).fillMaxWidth(0.42f),
+            Modifier.align(Alignment.CenterStart).fillMaxWidth(0.38f),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onMenu) { Icon(PlayerIcons.Menu, contentDescription = "Players and settings") }
@@ -425,12 +433,11 @@ private fun VolumeRow(v: PlayerVolume, selected: Boolean, ui: PlayerUi) {
             if (v.fixed) {
                 Text("Fixed volume", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
-                Slider(
-                    value = dragging ?: v.volume.toFloat(),
-                    onValueChange = { dragging = it },
-                    onValueChangeFinished = { dragging?.let { ui.setPlayerVolume(v.playerId, it.roundToInt()) } },
-                    valueRange = 0f..100f,
-                    colors = SliderDefaults.colors(thumbColor = chrome.accent, activeTrackColor = chrome.accent),
+                ThinSlider(
+                    fraction = (dragging ?: v.volume.toFloat()) / 100f,
+                    onChange = { dragging = it * 100f },
+                    onDone = { dragging?.let { ui.setPlayerVolume(v.playerId, it.roundToInt()) } },
+                    description = "Volume of ${v.name}",
                     modifier = Modifier.weight(1f),
                 )
                 Text(
@@ -698,10 +705,44 @@ fun trackNumberLabel(track: Track): String? {
 fun CoverImage(url: String?, authHeader: String?, modifier: Modifier) {
     if (url == null) return
     val context = LocalContext.current
+    val still = LocalInspectionMode.current
     val request = remember(url, authHeader) {
-        ImageRequest.Builder(context).data(url).crossfade(true).apply {
+        ImageRequest.Builder(context).data(url).crossfade(!still).apply {
             if (authHeader != null) httpHeaders(NetworkHeaders.Builder().set("Authorization", authHeader).build())
         }.build()
     }
     AsyncImage(model = request, contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier)
+}
+
+/**
+ * lms-material's slim slider: a thin line in the cover's colour with a round thumb. [onChange]
+ * follows the finger (0..1); [onDone] fires when it is lifted.
+ */
+@Composable
+fun ThinSlider(fraction: Float, onChange: (Float) -> Unit, onDone: () -> Unit, description: String, modifier: Modifier) {
+    val accent = LocalChrome.current.accent
+    val rest = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
+    androidx.compose.foundation.Canvas(
+        modifier.height(36.dp).semantics { contentDescription = description }
+            .pointerInput(Unit) {
+                detectTapGestures {
+                    onChange((it.x / size.width).coerceIn(0f, 1f))
+                    onDone()
+                }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { onChange((it.x / size.width).coerceIn(0f, 1f)) },
+                    onDragEnd = onDone,
+                    onDragCancel = onDone,
+                ) { change, _ -> onChange((change.position.x / size.width).coerceIn(0f, 1f)) }
+            },
+    ) {
+        val y = size.height / 2
+        val x = size.width * fraction.coerceIn(0f, 1f)
+        val stroke = 3.dp.toPx()
+        drawLine(rest, Offset(0f, y), Offset(size.width, y), stroke, StrokeCap.Round)
+        drawLine(accent, Offset(0f, y), Offset(x, y), stroke, StrokeCap.Round)
+        drawCircle(accent, 7.dp.toPx(), Offset(x, y))
+    }
 }
