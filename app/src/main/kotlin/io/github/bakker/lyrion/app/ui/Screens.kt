@@ -463,13 +463,13 @@ fun SettingsScreen(
                 trailingContent = { Switch(checked = state.localPlayerEnabled, onCheckedChange = changeLocalPlayer) },
             )
             ListItem(
-                headlineContent = { Text("Switch off when Android Auto disconnects") },
+                headlineContent = { Text("Switch on and off with Android Auto") },
                 supportingContent = {
                     Text(
-                        "When you leave the car, the phone's player switches off in Lyrion, so it stops instead of " +
-                            "playing on through the phone. Players it is synced with keep playing, unless LMS is set to " +
-                            "switch them off with the group. Turn this off if " +
-                            "you keep listening on headphones after a drive.",
+                        "In the car, the phone's player switches on in Lyrion and picks up where it stopped. When " +
+                            "you leave, it switches off, so it doesn't play on through the phone. Players it is " +
+                            "synced with keep playing, unless LMS is set to switch them off with the group. Turn " +
+                            "this off if you keep listening on headphones after a drive.",
                     )
                 },
                 trailingContent = {
