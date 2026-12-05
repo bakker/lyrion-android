@@ -18,32 +18,46 @@ import okhttp3.Request
 /**
  * Fetches one stream into a [StreamSpool] on its own thread, as fast as the network allows.
  *
- * [onBytes] counts bytes as they arrive (for LMS's status reports); [onComplete] runs once the
- * whole stream is stored, [onFailed] when it broke off. Exactly one of the two runs, unless the
- * download is cancelled.
+ * When the connection breaks, [resumeFrom] can name the same audio as a file that can be fetched
+ * from a byte offset (LMS's download URL). The download then retries with growing pauses for up to
+ * [retryFor] milliseconds, LMS's own patience with a vanished player. A resumed download must
+ * repeat the last bytes it already has; if they differ it is not the same file, and it gives up.
+ *
+ * [onBytes] counts new bytes as they arrive (for LMS's status reports); [onComplete] runs once the
+ * whole stream is stored, [onFailed] when it broke off for good. Exactly one of the two runs,
+ * unless the download is cancelled.
  */
 class StreamDownload(
-    client: OkHttpClient,
+    private val client: OkHttpClient,
     url: String,
     headers: Map<String, String>,
     dir: File,
     private val onBytes: (Int) -> Unit = {},
     private val onComplete: () -> Unit = {},
     private val onFailed: (IOException) -> Unit = {},
+    private val resumeFrom: (() -> Request.Builder?)? = null,
+    private val retryFor: Long = 5 * 60_000L,
+    private val retryPauses: List<Long> = listOf(1_000, 2_000, 5_000, 10_000),
 ) {
     val spool = StreamSpool(dir)
 
-    /** Response headers, once they arrived. */
+    /** Response headers of the first answer, once they arrived. */
     @Volatile
     var responseHeaders: Headers? = null
+        private set
+
+    /** How often the download was picked up again after a break. */
+    @Volatile
+    var resumes = 0
         private set
 
     @Volatile
     private var cancelled = false
 
-    private val call: Call = client.newCall(
-        Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build(),
-    )
+    @Volatile
+    private var call: Call? = null
+
+    private val firstRequest = Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
 
     private val thread = Thread({ run() }, "stream-download").apply { isDaemon = true }
 
@@ -51,30 +65,90 @@ class StreamDownload(
 
     fun cancel() {
         cancelled = true
-        call.cancel()
+        call?.cancel()
+        thread.interrupt()
         spool.cancel()
     }
 
+    /** Not the same file, or nothing to resume from: retrying cannot help. */
+    private class NotResumable(message: String) : IOException(message)
+
     private fun run() {
-        try {
-            call.execute().use { response ->
-                responseHeaders = response.headers
-                if (!response.isSuccessful) throw IOException("HTTP ${response.code} ${response.message}")
-                val source = response.body.source()
-                val buffer = ByteArray(64 * 1024)
-                while (true) {
-                    val n = source.read(buffer)
-                    if (n < 0) break
-                    if (n == 0) continue
-                    spool.append(buffer, 0, n)
-                    onBytes(n)
+        var brokeAt = 0L
+        var attempt = 0
+        var lastError: IOException? = null
+        while (!cancelled) {
+            try {
+                if (lastError == null) fetch(firstRequest, resume = false) else resume()
+                spool.finish()
+                if (!cancelled) onComplete()
+                return
+            } catch (e: IOException) {
+                if (cancelled) break
+                if (lastError == null) brokeAt = System.currentTimeMillis()
+                lastError = e
+                val canRetry = resumeFrom != null && e !is NotResumable &&
+                    System.currentTimeMillis() - brokeAt < retryFor
+                if (!canRetry) {
+                    spool.finish(e)
+                    onFailed(e)
+                    return
+                }
+                val pause = retryPauses.getOrElse(attempt++) { retryPauses.last() }
+                try {
+                    Thread.sleep(pause)
+                } catch (_: InterruptedException) {
+                    break
                 }
             }
-            spool.finish()
-            if (!cancelled) onComplete()
-        } catch (e: IOException) {
-            spool.finish(e)
-            if (!cancelled) onFailed(e)
         }
+        spool.finish(lastError ?: IOException("Stream cancelled"))
+    }
+
+    private fun resume() {
+        val have = spool.bytesWritten
+        // Too little to check that a resumed file is the same audio.
+        if (have < MIN_OVERLAP) throw NotResumable("Broke after only $have bytes")
+        val builder = resumeFrom?.invoke() ?: throw NotResumable("No file to resume from")
+        val overlap = minOf(have, MAX_OVERLAP)
+        val request = builder.header("Range", "bytes=${have - overlap}-").build()
+        fetch(request, resume = true, overlap = overlap.toInt())
+        resumes++
+    }
+
+    private fun fetch(request: Request, resume: Boolean, overlap: Int = 0) {
+        val c = client.newCall(request)
+        call = c
+        if (cancelled) c.cancel()
+        c.execute().use { response ->
+            if (!resume) responseHeaders = response.headers
+            if (resume && response.code != 206) {
+                throw NotResumable("Server can't resume (HTTP ${response.code})")
+            }
+            if (!response.isSuccessful) throw IOException("HTTP ${response.code} ${response.message}")
+            val source = response.body.source()
+            if (overlap > 0) {
+                val theirs = ByteArray(overlap)
+                source.readFully(theirs)
+                val ours = ByteArray(overlap)
+                val start = spool.bytesWritten - overlap
+                if (!spool.peek(start, ours, overlap) || !ours.contentEquals(theirs)) {
+                    throw NotResumable("The file to resume from is different audio")
+                }
+            }
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val n = source.read(buffer)
+                if (n < 0) break
+                if (n == 0) continue
+                spool.append(buffer, 0, n)
+                onBytes(n)
+            }
+        }
+    }
+
+    private companion object {
+        const val MIN_OVERLAP = 4L * 1024
+        const val MAX_OVERLAP = 64L * 1024
     }
 }

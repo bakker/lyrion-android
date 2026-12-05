@@ -76,7 +76,17 @@ class LocalPlayer(
     private val httpClient: OkHttpClient = OkHttpClient(),
     /** Developer tool: makes the network slow or unreliable on purpose. */
     private val networkSimulator: NetworkSimulator? = null,
+    /**
+     * Where to pick up a stored stream that broke off: the same audio as a file that can be fetched
+     * from a byte offset. [playing] says whether it is the playing track or the next one. Called on
+     * a download thread; may block.
+     */
+    private val resumeFrom: (playing: Boolean) -> okhttp3.Request.Builder? = { null },
 ) : Player.Listener {
+    /** Media id of the track playing now; read on download threads. */
+    @Volatile
+    private var playingMediaId: String? = null
+
     /** Where streams are kept while they play; emptied on start, since nothing in it can be resumed. */
     private val streamDir = File(context.cacheDir, "streams").apply { deleteRecursively() }
 
@@ -223,7 +233,10 @@ class LocalPlayer(
             .setUri(uri)
             .setMimeType(mimeType)
             .build()
-        if (player.playbackState == Player.STATE_IDLE) forgetStreams(keep = emptySet())
+        if (player.playbackState == Player.STATE_IDLE) {
+            forgetStreams(keep = emptySet())
+            playingMediaId = mediaId
+        }
         val dataSourceFactoryForHeaders = if (keepInStorage) {
             val download = StreamDownload(
                 streamClient,
@@ -236,6 +249,10 @@ class LocalPlayer(
                     onStreamDownloaded()
                 },
                 onFailed = { e -> Log.w(TAG, "Stream $mediaId broke off: ${e.message}") },
+                resumeFrom = {
+                    Log.i(TAG, "Stream $mediaId broke off; resuming")
+                    resumeFrom(playingMediaId == mediaId)
+                },
             )
             downloads[mediaId] = download
             spooledIds += mediaId
@@ -332,6 +349,7 @@ class LocalPlayer(
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         Log.d(TAG, "onMediaItemTransition(${mediaItem?.mediaId}, $reason)")
         super.onMediaItemTransition(mediaItem, reason)
+        playingMediaId = mediaItem?.mediaId
         if (
             reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
             reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED

@@ -65,7 +65,20 @@ suspend fun LmsClient.playPause(playerId: String, current: PlayMode) = when (cur
     PlayMode.Stop -> play(playerId)
 }
 
+/**
+ * Library track ids of the playing track and the one after it, in play order (shuffle included);
+ * null for a track that is not a library file (radio, streaming services).
+ */
+suspend fun LmsClient.playingAndNextTrackIds(playerId: String): List<String?> =
+    PlayerControl.parseTrackIds(request(playerId, "status", "-", 2, "tags:x"))
+
 object PlayerControl {
+    fun parseTrackIds(r: JsonObject): List<String?> =
+        (r["playlist_loop"] as? JsonArray).orEmpty().map { item ->
+            val t = item as? JsonObject
+            t?.takeIf { it.str("remote") != "1" }?.str("id")?.takeIf { it.isNotEmpty() && !it.startsWith("-") }
+        }
+
     fun parseStatus(playerId: String, r: JsonObject): PlayerStatus {
         val rawVolume = r.num("mixer volume")?.toInt() ?: 0
         val track = (r["playlist_loop"] as? JsonArray)?.firstOrNull() as? JsonObject

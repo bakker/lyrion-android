@@ -13,6 +13,9 @@ import kotlin.concurrent.thread
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.Request
 import okhttp3.OkHttpClient
 import okio.Buffer
 import org.junit.After
@@ -203,5 +206,99 @@ class StreamSpoolTest {
             simulator.dropNow()
             assertTrue(failed.await(5, TimeUnit.SECONDS))
         }
+    }
+
+    /** Serves [data] at /file with Range support, and [data] cut off after [cutAt] bytes at /stream. */
+    private fun rangeServer(data: ByteArray, cutAt: Int, file: ByteArray = data) = MockWebServer().apply {
+        dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/stream" -> MockResponse()
+                    .setBody(Buffer().write(data, 0, cutAt))
+                    .setHeader("Content-Length", data.size)
+                    .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY)
+                else -> {
+                    val from = request.getHeader("Range")!!.removePrefix("bytes=").removeSuffix("-").toInt()
+                    MockResponse().setResponseCode(206).setBody(Buffer().write(file, from, file.size - from))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aBrokenDownloadResumesFromTheFile() {
+        val data = bytes(400_000)
+        rangeServer(data, cutAt = 150_000).use { server ->
+            val done = CountDownLatch(1)
+            var counted = 0
+            val download = StreamDownload(
+                OkHttpClient(),
+                server.url("/stream").toString(),
+                emptyMap(),
+                File(dir, "j"),
+                onBytes = { counted += it },
+                onComplete = { done.countDown() },
+                resumeFrom = { Request.Builder().url(server.url("/file")) },
+                retryPauses = listOf(10),
+            ).start()
+            assertTrue(done.await(10, TimeUnit.SECONDS))
+            assertEquals(1, download.resumes)
+            assertEquals(data.size, counted)
+            assertArrayEquals(data, readAll(download.spool))
+        }
+    }
+
+    @Test
+    fun differentAudioIsNotResumed() {
+        val data = bytes(400_000)
+        val other = ByteArray(400_000) { 1 }
+        rangeServer(data, cutAt = 150_000, file = other).use { server ->
+            val failed = CountDownLatch(1)
+            StreamDownload(
+                OkHttpClient(),
+                server.url("/stream").toString(),
+                emptyMap(),
+                File(dir, "k"),
+                onFailed = { failed.countDown() },
+                resumeFrom = { Request.Builder().url(server.url("/file")) },
+                retryPauses = listOf(10),
+            ).start()
+            assertTrue(failed.await(10, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test
+    fun resumesAfterAnOutage() {
+        val data = bytes(300_000)
+        rangeServer(data, cutAt = 100_000).use { server ->
+            val simulator = NetworkSimulator()
+            val client = OkHttpClient.Builder().addInterceptor(simulator.interceptor).build()
+            val done = CountDownLatch(1)
+            var dropped = false
+            val download = StreamDownload(
+                client,
+                server.url("/stream").toString(),
+                emptyMap(),
+                File(dir, "l"),
+                onComplete = { done.countDown() },
+                resumeFrom = {
+                    // The first retry runs into a 1 s outage; a later one gets through.
+                    if (!dropped) simulator.dropNow(outageSeconds = 1)
+                    dropped = true
+                    Request.Builder().url(server.url("/file"))
+                },
+                retryPauses = listOf(300),
+            ).start()
+            assertTrue(done.await(10, TimeUnit.SECONDS))
+            assertEquals(1, download.resumes)
+            assertArrayEquals(data, readAll(download.spool))
+        }
+    }
+
+    @Test
+    fun parsesPlayingAndNextTrackIds() {
+        val json = kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"playlist_loop":[{"id":123,"title":"a"},{"id":-9,"remote":1,"title":"radio"}]}""",
+        ) as kotlinx.serialization.json.JsonObject
+        assertEquals(listOf("123", null), io.github.bakker.lyrion.core.rpc.PlayerControl.parseTrackIds(json))
     }
 }
