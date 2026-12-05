@@ -48,7 +48,7 @@ import org.robolectric.annotation.GraphicsMode
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [36], qualifiers = "w411dp-h891dp-xxhdpi-night", application = Application::class)
+@Config(sdk = [36], qualifiers = "w411dp-h891dp-night-xxhdpi", application = Application::class)
 class ScreenshotTest {
 
     @Test fun nowPlaying() = shot("now-playing") { NowPlayingContent(playing, Ui, greenCover) }
