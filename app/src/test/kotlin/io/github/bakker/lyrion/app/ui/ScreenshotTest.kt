@@ -129,7 +129,7 @@ class ScreenshotTest {
         )
 
         val players = listOf(
-            Player("p1", "Lyrion Android (SM-S918B)", "squeezelite", "LYRAA", true, true, false, true, null),
+            Player("p1", "Lyrion Android (SM-S918B)", "squeezelite", "LyrAMP", true, true, false, true, null),
             Player("p2", "Squeezebox Touch", "fab4", "Squeezebox Touch", true, true, true, true, null),
             Player("p3", "SqueezeliteSurface", "squeezelite", "SqueezeLite", true, false, false, true, null),
         )

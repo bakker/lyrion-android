@@ -57,7 +57,7 @@ class TailscaleNode(private val context: Context, private val playerName: () -> 
     private var poller: Job? = null
     @Volatile private var startedAt = 0L
 
-    /** The machine name this phone gets in the tailnet: the player name as a hostname, e.g. "lyraa-galaxy-s23". */
+    /** The machine name this phone gets in the tailnet: the player name as a hostname, e.g. "lyramp-galaxy-s23". */
     val hostname: String get() = TailnetName.of(playerName())
 
     /** The name the running node was last given, so a rename is only sent when it differs. */

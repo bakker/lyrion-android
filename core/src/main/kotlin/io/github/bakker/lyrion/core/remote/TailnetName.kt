@@ -13,13 +13,13 @@ import java.text.Normalizer
 /** The machine name the built-in Tailscale registers in the tailnet. */
 object TailnetName {
     /** Used when nothing of the player name is left. */
-    const val FALLBACK = "lyraa"
+    const val FALLBACK = "lyramp"
 
     /** DNS labels (and so MagicDNS names) are at most 63 characters. */
     private const val MAX_LENGTH = 63
 
     /**
-     * The player name as a hostname: "LYRAA (Galaxy S23)" becomes "lyraa-galaxy-s23",
+     * The player name as a hostname: "LyrAMP (Galaxy S23)" becomes "lyramp-galaxy-s23",
      * "Bart's Küche" becomes "barts-kuche". Accents are dropped, apostrophes vanish, and every
      * other run of characters that is not a letter or digit becomes one hyphen.
      */

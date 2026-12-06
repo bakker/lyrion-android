@@ -95,7 +95,7 @@ jobs:
             --prerelease \
             --target "$GITHUB_SHA" \
             --title "Nightly (latest main)" \
-            --notes "Debug build of the latest commit on main ($GITHUB_SHA). For testing; it installs next to release builds as \"LYRAA\" with the .debug app ID. Most phones need lyrion-android-nightly.apk (64-bit ARM); older 32-bit phones the armeabi-v7a one; universal works everywhere but is bigger. Direct link: https://github.com/${{ github.repository }}/releases/download/nightly/lyrion-android-nightly.apk"
+            --notes "Debug build of the latest commit on main ($GITHUB_SHA). For testing; it installs next to release builds as \"LyrAMP\" with the .debug app ID. Most phones need lyrion-android-nightly.apk (64-bit ARM); older 32-bit phones the armeabi-v7a one; universal works everywhere but is bigger. Direct link: https://github.com/${{ github.repository }}/releases/download/nightly/lyrion-android-nightly.apk"
 
       - name: Upload test reports
         if: failure()

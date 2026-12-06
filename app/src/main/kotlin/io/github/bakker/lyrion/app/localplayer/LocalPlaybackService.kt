@@ -535,7 +535,7 @@ class LocalPlaybackService : Service() {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("This phone is a Lyrion player")
             .setContentText(text)
-            .setSmallIcon(R.drawable.ic_stat_lyraa)
+            .setSmallIcon(R.drawable.ic_stat_lyramp)
             .setContentIntent(openApp)
             .setOngoing(true)
             .setSilent(true)
@@ -569,7 +569,7 @@ class LocalPlaybackService : Service() {
         )
 
         /**
-         * "LYRAA (Galaxy S23)": the app's name and the phone's name as the user knows it (Settings >
+         * "LyrAMP (Galaxy S23)": the app's name and the phone's name as the user knows it (Settings >
          * About phone), not the model code ("SM-S911B" on Samsung) where Android has a name.
          */
         fun defaultName(context: Context): String = "${context.getString(R.string.app_name)} (${deviceName(context)})"
