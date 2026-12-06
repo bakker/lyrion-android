@@ -15,7 +15,7 @@ import org.junit.Test
 class TailnetNameTest {
     @Test
     fun playerNameBecomesHostname() {
-        assertEquals("lyraa-galaxy-s23", TailnetName.of("LYRAA (Galaxy S23)"))
+        assertEquals("lyramp-galaxy-s23", TailnetName.of("LyrAMP (Galaxy S23)"))
         assertEquals("keuken", TailnetName.of("Keuken"))
         assertEquals("barts-kuche", TailnetName.of("Bart's Küche"))
         assertEquals("living-room-2", TailnetName.of("  Living room #2 "))

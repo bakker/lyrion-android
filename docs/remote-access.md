@@ -27,7 +27,7 @@ It carries **only this app's connections to your server**: the library and contr
 
 Both work at the same time. Android allows only one VPN at a time, and the built-in Tailscale doesn't use one: it runs inside the app with its own network stack. Things to know:
 
-- The app becomes **a second device** in your tailnet named after the player (for example `lyraa-galaxy-s23`, following the player name you set in LMS), with its own `100.x` address, next to the phone's Tailscale app.
+- The app becomes **a second device** in your tailnet named after the player (for example `lyramp-galaxy-s23`, following the player name you set in LMS), with its own `100.x` address, next to the phone's Tailscale app.
 - If you use **access controls (ACLs)**, allow that device to reach the server on TCP ports **9000** (web) and **3483** (player).
 - If the Tailscale app is always on anyway, you don't need the built-in one: choose **Off**, or **Automatic**, which then simply connects directly.
 

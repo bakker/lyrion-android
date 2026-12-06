@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # This file is part of Lyrion-android. GPL-3.0-or-later; see LICENSE.
-"""Writes LYRAA's icon drawables from one lyre drawing on Android's 108x108 adaptive-icon grid:
+"""Writes LyrAMP's icon drawables from one lyre drawing on Android's 108x108 adaptive-icon grid:
 launcher foreground and background, the monochrome (themed) icon and the 24dp notification icon.
 
     python3 tools/branding/lyre_icon.py app/src/main/res
@@ -28,7 +28,7 @@ LAUNCHER_GROUP = 'android:pivotX="54" android:pivotY="54" android:scaleX="0.84" 
 NOTIFICATION_GROUP = 'android:scaleX="0.38" android:scaleY="0.38" android:translateX="-8.52" android:translateY="-7.57"'
 
 HEADER = """<?xml version="1.0" encoding="utf-8"?>
-<!-- LYRAA's lyre, written by tools/branding/lyre_icon.py; edit that, not this file. -->
+<!-- LyrAMP's lyre, written by tools/branding/lyre_icon.py; edit that, not this file. -->
 """
 
 
@@ -99,7 +99,7 @@ def main(res: str) -> None:
         "ic_launcher_background.xml": BACKGROUND,
         "ic_launcher_foreground.xml": vector(108, 108, LAUNCHER_GROUP, lyre(GREEN, STRINGS)),
         "ic_launcher_monochrome.xml": vector(108, 108, LAUNCHER_GROUP, lyre(WHITE, STRINGS)),
-        "ic_stat_lyraa.xml": notification,
+        "ic_stat_lyramp.xml": notification,
         # Overrides Media3's default small icon in the playback notification.
         "media3_notification_small_icon.xml": notification,
     }

@@ -1,9 +1,9 @@
 # Branding
 
-**Name:** LYRAA (say "lyra"; the second A is silent), suggested by the Lyrion community. The name
+**Name:** LyrAMP, short for Lyrion Android Music Player, written exactly like that. The name
 lives in one place, `app_name` in `app/src/main/res/values/strings.xml`; the launcher label, the
 local player's default name and model name in LMS, and bug report subjects all read it from there.
-The application ID is `io.github.bakker.lyraa` (`.debug` added for debug builds); the Kotlin
+The application ID is `io.github.bakker.lyramp` (`.debug` added for debug builds); the Kotlin
 packages keep the `io.github.bakker.lyrion` namespace, which users never see.
 
 **Icon:** a lyre, the instrument the name comes from, drawn in Lyrion's own colours: the logo's
@@ -14,7 +14,7 @@ drawing on the 108dp adaptive-icon grid:
 |---|---|
 | `ic_launcher_foreground.xml`, `ic_launcher_background.xml` | Adaptive launcher icon (all launcher shapes), splash screen |
 | `ic_launcher_monochrome.xml` | Themed icons (Android 13+) |
-| `ic_stat_lyraa.xml`, `media3_notification_small_icon.xml` | Status bar: local player and playback notifications |
+| `ic_stat_lyramp.xml`, `media3_notification_small_icon.xml` | Status bar: local player and playback notifications |
 
 Change the drawing in the script and run `python3 tools/branding/lyre_icon.py app/src/main/res`.
 

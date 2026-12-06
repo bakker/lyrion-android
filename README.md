@@ -1,8 +1,8 @@
-<img src="docs/images/lyraa-icon.png" width="96" align="right" alt="LYRAA icon: a lyre">
+<img src="docs/images/lyramp-icon.png" width="96" align="right" alt="LyrAMP icon: a lyre">
 
-# LYRAA
+# LyrAMP
 
-*Say "lyra": the second A is silent.* A native Android controller and player for [Lyrion Music Server](https://lyrion.org) (LMS, formerly Squeezebox Server / Logitech Media Server), with Android Auto support.
+*Lyrion Android Music Player.* A native Android controller and player for [Lyrion Music Server](https://lyrion.org) (LMS, formerly Squeezebox Server / Logitech Media Server), with Android Auto support.
 
 > **Status: early development.** Phase 1 (foundations) is in progress. Nothing is ready for daily use yet.
 
