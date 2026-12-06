@@ -1,0 +1,99 @@
+name: Update built-in Tailscale
+
+# The built-in Tailscale is a security component: it should follow upstream releases within a
+# day. Every day this moves tailscale.com, gomobile and the Go toolchain to their newest releases
+# (tailscale/update.sh), runs the same tests and build as the Build workflow, and opens (or
+# refreshes) one pull request. Nothing merges on its own.
+#
+# Needs: Settings > Actions > General > "Allow GitHub Actions to create and approve pull requests".
+# Pull requests opened by this workflow do not start other workflows (a GitHub rule), so this
+# workflow runs the checks itself; its run is linked from the pull request.
+
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: tailscale-update
+
+permissions:
+  contents: write
+  pull-requests: write
+
+env:
+  BRANCH: deps/tailscale
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: tailscale/go.mod
+          cache-dependency-path: tailscale/go.sum
+
+      - name: Move to the newest releases
+        id: bump
+        run: echo "summary=$(tailscale/update.sh)" >> "$GITHUB_OUTPUT"
+
+      - name: Built-in Tailscale tests
+        if: steps.bump.outputs.summary != ''
+        working-directory: tailscale
+        env:
+          GOTOOLCHAIN: auto
+        run: go test ./...
+
+      - uses: actions/setup-java@v6
+        if: steps.bump.outputs.summary != ''
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v6
+        if: steps.bump.outputs.summary != ''
+
+      - name: Unit tests and debug APK (builds the Android library with the new versions)
+        if: steps.bump.outputs.summary != ''
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
+          GOTOOLCHAIN: auto
+        run: ./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug
+
+      - name: Open or refresh the pull request
+        if: steps.bump.outputs.summary != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUMMARY: ${{ steps.bump.outputs.summary }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -C "$BRANCH"
+          git add tailscale/go.mod tailscale/go.sum
+          git commit -qm "Built-in Tailscale: $SUMMARY"
+          git push --force origin "$BRANCH"
+
+          title="Built-in Tailscale: $SUMMARY"
+          ts="$(cd tailscale && go list -m -f '{{.Version}}' tailscale.com)"
+          body="Moves the built-in Tailscale to the newest upstream releases: $SUMMARY.
+
+          - Tailscale release notes: https://tailscale.com/changelog
+          - Security bulletins: https://tailscale.com/security-bulletins
+          - Changes: https://github.com/tailscale/tailscale/releases/tag/$ts
+
+          Go tests (including a private test tailnet) and the debug APK build passed in $RUN_URL.
+          Opened by the daily Update built-in Tailscale workflow; it refreshes this pull request while it is open."
+          body="$(printf '%s\n' "$body" | sed 's/^          //')"
+
+          number="$(gh api "repos/$GITHUB_REPOSITORY/pulls?head=${GITHUB_REPOSITORY_OWNER}:$BRANCH&state=open" --jq '.[0].number // empty')"
+          if [ -n "$number" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$number" -f title="$title" -f body="$body" >/dev/null
+            echo "Refreshed pull request #$number"
+          else
+            gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="$title" -f body="$body" \
+              -f head="$BRANCH" -f base="${{ github.event.repository.default_branch }}" --jq .html_url
+          fi

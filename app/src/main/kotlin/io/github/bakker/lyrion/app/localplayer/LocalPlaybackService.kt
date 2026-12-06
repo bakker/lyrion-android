@@ -23,6 +23,7 @@ import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.provider.Settings
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -357,6 +358,7 @@ class LocalPlaybackService : Service() {
                 val name = String(command.data, Charsets.UTF_8).trim('\u0000')
                 AppLog.i(TAG, "Player renamed in LMS")
                 app.settings.localPlayerName = name
+                app.remote.playerRenamed()
             }
 
             is CommandPacket.Other -> Unit
@@ -396,7 +398,7 @@ class LocalPlaybackService : Service() {
         phoneVolume.applyLmsVolume(volume)
     }
 
-    private fun playerName(): String = app.settings.localPlayerName?.trim('\u0000') ?: defaultName(getString(R.string.app_name))
+    private fun playerName(): String = currentName(this)
 
     // --- Player callbacks --------------------------------------------------------------------
 
@@ -566,7 +568,21 @@ class LocalPlaybackService : Service() {
             "CanHTTPS=1",
         )
 
-        fun defaultName(appName: String): String = "$appName (${Build.MODEL})"
+        /**
+         * "LYRAA (Galaxy S23)": the app's name and the phone's name as the user knows it (Settings >
+         * About phone), not the model code ("SM-S911B" on Samsung) where Android has a name.
+         */
+        fun defaultName(context: Context): String = "${context.getString(R.string.app_name)} (${deviceName(context)})"
+
+        /** The player's name as LMS knows it, or [defaultName] before LMS has named it. */
+        fun currentName(context: Context): String {
+            val app = context.applicationContext as LyrionApp
+            return app.settings.localPlayerName?.trim('\u0000')?.takeIf { it.isNotBlank() } ?: defaultName(context)
+        }
+
+        private fun deviceName(context: Context): String =
+            runCatching { Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME) }
+                .getOrNull()?.trim()?.takeIf { it.isNotEmpty() } ?: Build.MODEL
 
         /** Starts the player if it is switched on and a server is set; call while the app is visible. */
         fun startIfEnabled(context: Context) {
