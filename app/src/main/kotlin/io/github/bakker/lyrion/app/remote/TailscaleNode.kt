@@ -11,10 +11,10 @@ package io.github.bakker.lyrion.app.remote
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.os.Build
 import android.os.SystemClock
 import io.github.bakker.lyrion.app.AppLog
 import io.github.bakker.lyrion.core.remote.Routing
+import io.github.bakker.lyrion.core.remote.TailnetName
 import io.github.bakker.lyrion.core.remote.TailscaleStatus
 import io.github.bakker.lyrion.tailscale.tsbridge.InterfaceSource
 import io.github.bakker.lyrion.tailscale.tsbridge.Logger
@@ -46,7 +46,7 @@ class RemoteAccessException(message: String, cause: Throwable? = null) : IOExcep
  * Only connections the app sends through [forward] use it. The Go library is loaded the first
  * time the node starts, so with remote access off it costs nothing.
  */
-class TailscaleNode(private val context: Context) {
+class TailscaleNode(private val context: Context, private val playerName: () -> String) {
     private val dir = File(context.filesDir, "tailscale")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _status = MutableStateFlow(TailscaleStatus.OFF)
@@ -57,9 +57,11 @@ class TailscaleNode(private val context: Context) {
     private var poller: Job? = null
     @Volatile private var startedAt = 0L
 
-    /** The machine name this phone gets in the tailnet, e.g. "lyrion-sm-s918b". */
-    val hostname: String =
-        "lyrion-" + Build.MODEL.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifEmpty { "android" }
+    /** The machine name this phone gets in the tailnet: the player name as a hostname, e.g. "lyraa-galaxy-s23". */
+    val hostname: String get() = TailnetName.of(playerName())
+
+    /** The name the running node was last given, so a rename is only sent when it differs. */
+    @Volatile private var appliedHostname: String? = null
 
     val isStarted: Boolean get() = synchronized(this) { running }
 
@@ -79,8 +81,10 @@ class TailscaleNode(private val context: Context) {
                             initialized = true
                         }
                     }
-                    AppLog.i(TAG, "Starting built-in Tailscale as $hostname")
-                    Tsbridge.start(dir.path, hostname, controlUrl.orEmpty(), NodeLogger)
+                    val name = hostname
+                    AppLog.i(TAG, "Starting built-in Tailscale as $name")
+                    Tsbridge.start(dir.path, name, controlUrl.orEmpty(), NodeLogger)
+                    appliedHostname = name
                 } catch (e: Exception) {
                     AppLog.e(TAG, "Built-in Tailscale did not start", e)
                     synchronized(this@TailscaleNode) { running = false }
@@ -135,6 +139,20 @@ class TailscaleNode(private val context: Context) {
         withContext(Dispatchers.IO) {
             runCatching { Tsbridge.login() }.onFailure { AppLog.w(TAG, "Login request failed: ${it.message}") }
             refresh()
+        }
+    }
+
+    /** Renames the running node after the player was renamed; a stopped node picks the name up when it starts. */
+    fun updateHostname() {
+        val name = hostname
+        if (!isStarted || !initialized || appliedHostname == null || appliedHostname == name) return
+        scope.launch {
+            runCatching { Tsbridge.setHostname(name) }
+                .onSuccess {
+                    appliedHostname = name
+                    AppLog.i(TAG, "Built-in Tailscale renamed to $name")
+                }
+                .onFailure { AppLog.w(TAG, "Rename in tailnet failed: ${it.message}") }
         }
     }
 

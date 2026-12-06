@@ -21,3 +21,9 @@ go test ./...
 ```
 
 The integration tests start a private control server and DERP relay (Tailscale's own test servers), a tailnet peer serving HTTP like LMS, and the bridge, and fetch from the peer through the bridge's forwarder. `TestShippedBuild` repeats this with the exact feature tags the Android library is built with.
+
+## Staying current
+
+The node is a security component, so it follows upstream closely. Every day the *Update built-in Tailscale* workflow runs `update.sh`, which moves `tailscale.com`, gomobile and the Go toolchain (the `go` line in `go.mod`) to their newest releases, then runs these tests and the app build and opens a pull request. Only those three are moved; everything else comes at the versions Tailscale itself requires.
+
+The node registers in the tailnet under the LMS player name as a hostname (`TailnetName`), and is renamed when the player is renamed in LMS (`SetHostname`). A machine renamed by hand in the Tailscale admin console keeps that name.

@@ -154,6 +154,28 @@ func TestForwardThroughTailnet(t *testing.T) {
 		t.Fatalf("body = %q", body)
 	}
 
+	// Renaming the player renames the machine, as other tailnet members see it.
+	if err := SetHostname("keuken"); err != nil {
+		t.Fatal(err)
+	}
+	lmsLC, err := lms.LocalClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for renamed := false; !renamed; {
+		if ps, err := lmsLC.Status(ctx); err == nil {
+			for _, p := range ps.Peer {
+				renamed = renamed || p.HostName == "keuken"
+			}
+		}
+		if ctx.Err() != nil {
+			t.Fatal("peer never saw the new hostname")
+		}
+		if !renamed {
+			time.Sleep(200 * time.Millisecond)
+		}
+	}
+
 	// Logging out deletes the node's state.
 	if err := Logout(dir); err != nil {
 		t.Logf("logout: %v", err)

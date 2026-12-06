@@ -14,6 +14,7 @@ import android.net.LinkProperties
 import android.net.Network
 import io.github.bakker.lyrion.app.AppLog
 import io.github.bakker.lyrion.app.data.SettingsStore
+import io.github.bakker.lyrion.app.localplayer.LocalPlaybackService
 import io.github.bakker.lyrion.core.model.ServerConfig
 import io.github.bakker.lyrion.core.remote.Routing
 import io.github.bakker.lyrion.core.remote.TailscaleStatus
@@ -54,7 +55,7 @@ enum class RemoteMode(val key: String) {
  * Callers pass the server as saved (its real address) and get back the address to connect to.
  */
 class RemoteAccess(private val context: Context, private val settings: SettingsStore) {
-    val node = TailscaleNode(context)
+    val node = TailscaleNode(context) { LocalPlaybackService.currentName(context) }
 
     private val mutex = Mutex()
 
@@ -84,6 +85,9 @@ class RemoteAccess(private val context: Context, private val settings: SettingsS
 
     /** Set while the Remote access screen is open, so the node stays up to show the account. */
     @Volatile var keepRunning = false
+
+    /** The player was renamed in LMS: the node takes the new name in the tailnet too. */
+    fun playerRenamed() = node.updateHostname()
 
     /** Starts the node when remote access is on, so the login state is known (and a login can start). */
     fun startIfEnabled() {

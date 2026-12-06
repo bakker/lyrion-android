@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"tailscale.com/client/local"
+	"tailscale.com/ipn"
 	"tailscale.com/net/netmon"
 	"tailscale.com/tsnet"
 
@@ -143,6 +144,23 @@ func Login() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return lc.StartLoginInteractive(ctx)
+}
+
+// SetHostname renames the running node in the tailnet, e.g. after the player was renamed.
+// The next [Start] uses its own hostname argument, so the app passes the new name there too.
+// A machine renamed by hand in the admin console keeps that name: control then ignores this.
+func SetHostname(hostname string) error {
+	lc, err := localClient()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, err = lc.EditPrefs(ctx, &ipn.MaskedPrefs{
+		Prefs:       ipn.Prefs{Hostname: hostname},
+		HostnameSet: true,
+	})
+	return err
 }
 
 type peer struct {

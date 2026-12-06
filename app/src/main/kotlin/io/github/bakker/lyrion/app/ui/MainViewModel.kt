@@ -457,7 +457,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         }
     }
 
-    fun tailscaleHostname(): String = app.remote.node.hostname
+    /** The name the tailnet shows for this phone: what control reports once connected (it may have been renamed in the admin console), else the name the node asks for. */
+    fun tailscaleHostname(): String = app.remote.node.status.value.self?.name?.takeIf { it.isNotBlank() } ?: app.remote.node.hostname
 
     fun requestTailscaleLogin() {
         viewModelScope.launch { app.remote.node.requestLogin() }
