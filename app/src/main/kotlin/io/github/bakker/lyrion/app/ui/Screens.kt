@@ -107,6 +107,9 @@ fun SetupScreen(
         topBar = {
             TopAppBar(
                 title = { Text("Connect to Lyrion") },
+                navigationIcon = {
+                    if (state.setupCancelable) TextButton(onClick = vm::cancelChangeServer) { Text("Back") }
+                },
                 actions = { TextButton(onClick = { vm.openBugReport() }) { Text("Report a bug") } },
             )
         },
@@ -420,7 +423,7 @@ fun SettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Settings") },
+                title = { Text("Application") },
                 navigationIcon = { TextButton(onClick = vm::closeSettings) { Text("Back") } },
             )
         },
@@ -431,10 +434,20 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
+            val server = state.server
             ListItem(
-                headlineContent = { Text("Server settings") },
-                supportingContent = { Text("LMS's own settings pages: library, plugins, players, security and more.") },
-                modifier = Modifier.clickable { vm.openWebSettings(null) },
+                headlineContent = { Text(server?.name ?: server?.host ?: "No server") },
+                supportingContent = {
+                    Text(
+                        listOfNotNull(
+                            server?.let { "${it.host}:${it.port}" },
+                            state.status?.version?.let { "LMS $it" },
+                            "via Tailscale".takeIf { state.viaTailscale },
+                        ).joinToString(" · ").ifEmpty { "Search this network for servers, or enter an address." },
+                    )
+                },
+                trailingContent = { Text("Change", color = MaterialTheme.colorScheme.primary) },
+                modifier = Modifier.clickable(onClick = vm::changeServer),
             )
             ListItem(
                 headlineContent = { Text("Remote access") },
@@ -488,21 +501,6 @@ fun SettingsScreen(
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                Text(
-                    "Appearance",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-                ListItem(
-                    headlineContent = { Text("Use wallpaper colours") },
-                    supportingContent = { Text("Take the app's colours from your wallpaper instead of Lyrion's green.") },
-                    trailingContent = {
-                        Switch(checked = state.wallpaperColours, onCheckedChange = vm::setWallpaperColours)
-                    },
-                )
-            }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Text(
                 "Phone calls",
@@ -537,9 +535,45 @@ fun SettingsScreen(
             TextButton(onClick = openAppSettings, modifier = Modifier.padding(horizontal = 8.dp)) {
                 Text("Open app settings")
             }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            ListItem(
+                headlineContent = { Text("Report a bug") },
+                supportingContent = { Text("Opens a prefilled GitHub issue with the app's recent log.") },
+                modifier = Modifier.clickable { vm.openBugReport() },
+            )
             DeveloperSection(state, vm)
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             VersionRow(vm)
+        }
+    }
+}
+
+/** Interface settings: how the app looks, as lms-material's Interface page. */
+@Composable
+fun InterfaceSettingsScreen(state: UiState, vm: MainViewModel) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Interface") },
+                navigationIcon = { TextButton(onClick = vm::closeSettings) { Text("Back") } },
+            )
+        },
+    ) { padding ->
+        Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())) {
+            Text(
+                "Appearance",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                ListItem(
+                    headlineContent = { Text("Use wallpaper colours") },
+                    supportingContent = { Text("Take the app's colours from your wallpaper instead of Lyrion's green.") },
+                    trailingContent = {
+                        Switch(checked = state.wallpaperColours, onCheckedChange = vm::setWallpaperColours)
+                    },
+                )
+            }
         }
     }
 }

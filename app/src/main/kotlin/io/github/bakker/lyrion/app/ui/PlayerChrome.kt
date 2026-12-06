@@ -149,12 +149,14 @@ interface PlayerUi {
     fun setPlayerVolume(playerId: String, volume: Int)
     fun togglePlayerMute(playerId: String)
 
-    fun openSettings()
+    /** The drawer's top-bar menu acts on all players, as lms-material's. */
+    fun sleepAllPlayers(seconds: Int)
+    fun setAllPlayersPower(on: Boolean)
+
+    fun openApplicationSettings()
+    fun openInterfaceSettings()
     fun openPlayerSettings()
     fun openServerSettings()
-    fun refresh()
-    fun changeServer()
-    fun reportBug()
 
     fun artworkAuthHeader(): String?
     fun coverUrl(item: LibraryItem, size: Int = 150): String?
@@ -572,11 +574,7 @@ private fun PlayerDrawer(state: UiState, ui: PlayerUi, onClose: () -> Unit) {
             }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(PlayerIcons.MoreVert, contentDescription = "More") }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("Refresh") }, onClick = { menu = false; ui.refresh() })
-                    DropdownMenuItem(text = { Text("Change server") }, onClick = { menu = false; onClose(); ui.changeServer() })
-                    DropdownMenuItem(text = { Text("Report a bug") }, onClick = { menu = false; onClose(); ui.reportBug() })
-                }
+                AllPlayersMenu(expanded = menu, onDismiss = { menu = false }, ui = ui)
             }
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
@@ -597,10 +595,58 @@ private fun PlayerDrawer(state: UiState, ui: PlayerUi, onClose: () -> Unit) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
         )
-        DrawerRow(PlayerIcons.Palette, "Interface") { onClose(); ui.openSettings() }
+        DrawerRow(PlayerIcons.AppSettings, "Application") { onClose(); ui.openApplicationSettings() }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            DrawerRow(PlayerIcons.Palette, "Interface") { onClose(); ui.openInterfaceSettings() }
+        }
         if (state.selectedPlayerId != null) DrawerRow(PlayerIcons.Settings, "Player") { onClose(); ui.openPlayerSettings() }
         DrawerRow(PlayerIcons.Server, "Server") { onClose(); ui.openServerSettings() }
         Spacer(Modifier.height(8.dp))
+    }
+}
+
+/**
+ * The drawer's top-bar menu: actions on all players, as in lms-material (Sleep, Switch off,
+ * Switch on). Server and app choices live in the Settings block instead.
+ */
+@Composable
+private fun AllPlayersMenu(expanded: Boolean, onDismiss: () -> Unit, ui: PlayerUi) {
+    var sleep by remember { mutableStateOf(false) }
+    DropdownMenu(expanded = expanded && !sleep, onDismissRequest = onDismiss) {
+        Text(
+            "All players",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+        DropdownMenuItem(
+            text = { Text("Sleep") },
+            leadingIcon = { Icon(PlayerIcons.Hotel, contentDescription = null) },
+            onClick = { sleep = true },
+        )
+        DropdownMenuItem(
+            text = { Text("Switch off") },
+            leadingIcon = {
+                Icon(PlayerIcons.Power, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
+            },
+            onClick = { onDismiss(); ui.setAllPlayersPower(false) },
+        )
+        DropdownMenuItem(
+            text = { Text("Switch on") },
+            leadingIcon = { Icon(PlayerIcons.Power, contentDescription = null) },
+            onClick = { onDismiss(); ui.setAllPlayersPower(true) },
+        )
+    }
+    DropdownMenu(expanded = expanded && sleep, onDismissRequest = { sleep = false; onDismiss() }) {
+        Text(
+            "Sleep all players",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+        (listOf(15, 30, 45, 60, 90).map { it * 60 to "In $it minutes" } + (0 to "Cancel sleep")).forEach { (seconds, label) ->
+            DropdownMenuItem(text = { Text(label) }, onClick = { sleep = false; onDismiss(); ui.sleepAllPlayers(seconds) })
+        }
     }
 }
 

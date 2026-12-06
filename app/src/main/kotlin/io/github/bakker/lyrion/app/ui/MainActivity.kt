@@ -107,7 +107,10 @@ class MainActivity : ComponentActivity() {
                 BackHandler(enabled = state.screen == Screen.TrackInfo) { viewModel.closeTrackInfo() }
                 BackHandler(enabled = state.screen == Screen.Queue) { viewModel.closeQueue() }
                 BackHandler(enabled = state.screen == Screen.Library) { viewModel.libraryBack() }
-                BackHandler(enabled = state.screen == Screen.Settings) { viewModel.closeSettings() }
+                BackHandler(enabled = state.screen == Screen.Settings || state.screen == Screen.InterfaceSettings) {
+                    viewModel.closeSettings()
+                }
+                BackHandler(enabled = state.screen == Screen.Setup && state.setupCancelable) { viewModel.cancelChangeServer() }
                 BackHandler(enabled = state.screen == Screen.PlayerSettings) { viewModel.closePlayerSettings() }
                 BackHandler(enabled = state.screen == Screen.RemoteAccess) { viewModel.closeRemoteAccess() }
                 when (state.screen) {
@@ -119,6 +122,7 @@ class MainActivity : ComponentActivity() {
                     Screen.TrackInfo -> TrackInfoScreen(state, viewModel)
                     Screen.BugReport -> BugReportScreen(state, viewModel)
                     Screen.Settings -> SettingsScreen(state, viewModel, ::changePauseOnCall, ::changeLocalPlayer, ::openAppSettings)
+                    Screen.InterfaceSettings -> InterfaceSettingsScreen(state, viewModel)
                     Screen.PlayerSettings -> PlayerSettingsScreen(state, viewModel)
                     Screen.WebSettings -> WebSettingsScreen(state, viewModel)
                     Screen.RemoteAccess -> RemoteAccessScreen(state, viewModel)
