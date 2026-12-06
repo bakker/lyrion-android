@@ -72,6 +72,7 @@ import io.github.bakker.lyrion.core.rpc.previous
 import io.github.bakker.lyrion.core.rpc.seek
 import io.github.bakker.lyrion.core.rpc.setMuted
 import io.github.bakker.lyrion.core.rpc.setPower
+import io.github.bakker.lyrion.core.rpc.setSleep
 import io.github.bakker.lyrion.core.rpc.setVolume
 import io.github.bakker.lyrion.core.rpc.rawVolume
 import io.github.bakker.lyrion.core.rpc.MusicInfo
@@ -88,7 +89,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class Screen { Setup, Players, NowPlaying, Queue, Library, TrackInfo, BugReport, Settings, PlayerSettings, WebSettings, RemoteAccess }
+enum class Screen { Setup, Players, NowPlaying, Queue, Library, TrackInfo, BugReport, Settings, InterfaceSettings, PlayerSettings, WebSettings, RemoteAccess }
 
 /** The screens framed by the player drawer and top bar, between which the player stays followed. */
 val PLAYER_SCREENS = setOf(Screen.NowPlaying, Screen.Queue, Screen.Library, Screen.TrackInfo)
@@ -127,6 +128,8 @@ data class UiState(
     val remoteMode: RemoteMode = RemoteMode.Off,
     /** The screen to go back to from Remote access. */
     val remoteReturnTo: Screen? = null,
+    /** The server list was opened from Application settings while connected: Back returns to that server. */
+    val setupCancelable: Boolean = false,
     val status: ServerStatus? = null,
     val error: String? = null,
     /** Text of a crash from the previous run, offered for reporting. */
@@ -277,6 +280,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
                         endpoint = endpoint,
                         viaTailscale = app.remote.isViaTailscale(config),
                         status = status,
+                        setupCancelable = false,
                         // Keep the view on a refresh; otherwise open the last player, as lms-material does.
                         screen = if (it.screen in PLAYER_SCREENS && it.selectedPlayerId != null) it.screen else Screen.Players,
                     )
@@ -322,17 +326,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         }
     }
 
-    override fun refresh() {
+    fun refresh() {
         state.value.server?.let { connect(it) }
     }
 
-    override fun changeServer() {
+    /** Opens the server list (discovery and manual address), as in lms-material's Application settings. */
+    fun changeServer() {
+        val wasConnected = state.value.status != null
         stopPolling()
         app.playback.target.value = null
         serverJob?.cancel()
         serverJob = null
-        _state.update { it.copy(screen = Screen.Setup, status = null) }
-        if (state.value.discovered.isEmpty()) discover()
+        _state.update { it.copy(screen = Screen.Setup, status = null, error = null, setupCancelable = wasConnected) }
+        discover()
+    }
+
+    /** Back from the server list: reconnect to the server it was opened from. */
+    fun cancelChangeServer() {
+        val server = state.value.server ?: return
+        if (!state.value.setupCancelable) return
+        connect(server)
     }
 
     fun openBugReport(includeCrash: Boolean = false) {
@@ -500,8 +513,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
 
     // --- Settings ------------------------------------------------------------------------------
 
-    override fun openSettings() {
+    /** Application settings: the server, this phone as a player, calls and the app itself. */
+    fun openSettings() {
         _state.update { it.copy(screen = Screen.Settings) }
+    }
+
+    override fun openApplicationSettings() = openSettings()
+
+    override fun openInterfaceSettings() {
+        _state.update { it.copy(screen = Screen.InterfaceSettings) }
     }
 
     fun closeSettings() {
@@ -880,8 +900,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         _state.update { it.copy(screen = Screen.NowPlaying) }
     }
 
-    override fun reportBug() = openBugReport()
-
     override fun openServerSettings() = openWebSettings(null)
 
     override fun trackCoverUrl(track: Track, size: Int): String? {
@@ -1081,6 +1099,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
             }
             // Synced players may follow (Synchronize Power): show their new state too.
             runCatching { lms.serverStatus() }.getOrNull()?.let { status -> _state.update { it.copy(status = status) } }
+        }
+    }
+
+    /** Switches every connected player on or off, from the drawer's All players menu. */
+    override fun setAllPlayersPower(on: Boolean) {
+        val lms = client ?: return
+        val players = state.value.status?.players.orEmpty().filter { it.isConnected && it.canPowerOff && it.isPoweredOn != on }
+        if (players.isEmpty()) return
+        val ids = players.map { it.id }.toSet()
+        _state.update { s ->
+            s.copy(
+                status = s.status?.copy(
+                    players = s.status.players.map {
+                        if (it.id in ids) it.copy(isPoweredOn = on, isPlaying = it.isPlaying && on) else it
+                    },
+                ),
+            )
+        }
+        viewModelScope.launch {
+            val failed = players.filter { player ->
+                runCatching { lms.setPower(player.id, on) }
+                    .onFailure { AppLog.w(TAG, "Power command failed for ${player.name}", it) }
+                    .isFailure
+            }
+            if (failed.isNotEmpty()) {
+                _state.update {
+                    it.copy(error = "Could not switch ${failed.joinToString { p -> p.name }} ${if (on) "on" else "off"}.")
+                }
+            }
+            state.value.selectedPlayerId?.let { if (it in ids) fetchStatus(it) }
+            runCatching { lms.serverStatus() }.getOrNull()?.let { status -> _state.update { it.copy(status = status) } }
+        }
+    }
+
+    /** Sets (or with 0 cancels) the sleep timer on every connected player, from the All players menu. */
+    override fun sleepAllPlayers(seconds: Int) {
+        val lms = client ?: return
+        val players = state.value.status?.players.orEmpty().filter { it.isConnected }
+        viewModelScope.launch {
+            val failed = players.filter { player ->
+                runCatching { lms.setSleep(player.id, seconds) }
+                    .onFailure { AppLog.w(TAG, "Sleep command failed for ${player.name}", it) }
+                    .isFailure
+            }
+            if (failed.isNotEmpty()) {
+                _state.update { it.copy(error = "Could not set the sleep timer on ${failed.joinToString { p -> p.name }}.") }
+            }
         }
     }
 

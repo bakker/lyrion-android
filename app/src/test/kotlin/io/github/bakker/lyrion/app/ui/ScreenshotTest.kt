@@ -180,12 +180,12 @@ class ScreenshotTest {
         override fun openVolumes() = Unit
         override fun setPlayerVolume(playerId: String, volume: Int) = Unit
         override fun togglePlayerMute(playerId: String) = Unit
-        override fun openSettings() = Unit
+        override fun sleepAllPlayers(seconds: Int) = Unit
+        override fun setAllPlayersPower(on: Boolean) = Unit
+        override fun openApplicationSettings() = Unit
+        override fun openInterfaceSettings() = Unit
         override fun openPlayerSettings() = Unit
         override fun openServerSettings() = Unit
-        override fun refresh() = Unit
-        override fun changeServer() = Unit
-        override fun reportBug() = Unit
         override fun artworkAuthHeader(): String? = null
         override fun coverUrl(item: LibraryItem, size: Int) = "fake://cover/${item.title}"
         override fun trackCoverUrl(track: Track, size: Int) = "fake://cover/${track.album}"
