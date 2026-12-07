@@ -38,11 +38,14 @@ import io.github.bakker.lyrion.core.rpc.LmsClient
 import io.github.bakker.lyrion.core.rpc.pause
 import io.github.bakker.lyrion.core.rpc.playerStatus
 import io.github.bakker.lyrion.core.rpc.playerStatusUpdates
+import io.github.bakker.lyrion.core.rpc.QueueWindow
+import io.github.bakker.lyrion.core.rpc.queue
 import io.github.bakker.lyrion.core.rpc.resume
 import io.github.bakker.lyrion.core.slimproto.SlimProtoCodec
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -75,6 +78,13 @@ class PlaybackService : MediaLibraryService() {
     private var status: PlayerStatus? = null
     private var failing = false
     private var idleSince: Long? = null
+
+    /** What the mirrored queue was fetched for; a different key means fetch it again. */
+    private data class QueueKey(val playerId: String, val timestamp: Double?, val length: Int)
+    private var queueKey: QueueKey? = null
+    /** First and last LMS queue index of the mirrored queue. */
+    private var queueSpan: IntRange? = null
+    private var queueJob: Job? = null
 
     private var callMonitor: CallMonitor? = null
     private var pausedForCall = false
@@ -147,6 +157,7 @@ class PlaybackService : MediaLibraryService() {
         if (newTarget == target) return
         target = newTarget
         status = null
+        forgetQueue()
         client = newTarget?.let { LmsClient(it.config) }
         comet = newTarget?.let { CometClient(it.config) }
         val user = newTarget?.config?.username
@@ -173,7 +184,48 @@ class PlaybackService : MediaLibraryService() {
             status = fresh
             failing = false
             player.update(client, t.playerId, fresh)
+            followQueue(t, fresh)
         }
+    }
+
+    /**
+     * Keeps the queue that the media session (and so Android Auto) shows in step with LMS: fetched
+     * again when its contents change (LMS's playlist timestamp), and for long queues when playback
+     * nears the edge of the window shown.
+     */
+    private fun followQueue(t: PlaybackTarget, s: PlayerStatus) {
+        val lms = client ?: return
+        if (s.queueLength == 0) {
+            if (queueKey != null || queueSpan != null) forgetQueue()
+            return
+        }
+        val key = QueueKey(t.playerId, s.playlistTimestamp, s.queueLength)
+        val current = s.queueIndex ?: 0
+        val span = queueSpan
+        val moved = span != null && QueueWindow.needsMove(span.first, span.last, current, s.queueLength)
+        if (key == queueKey && !moved) return
+        queueKey = key
+        queueJob?.cancel()
+        queueJob = scope.launch {
+            val start = QueueWindow.start(current, s.queueLength)
+            try {
+                val page = lms.queue(t.playerId, start, QueueWindow.SIZE, withDuration = false)
+                if (target != t) return@launch
+                queueSpan = page.items.firstOrNull()?.let { first -> first.index..page.items.last().index }
+                player.updateQueue(page.items)
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Fetching the queue failed: ${e.message}")
+                if (queueKey == key) queueKey = null // try again with the next status
+            }
+        }
+    }
+
+    private fun forgetQueue() {
+        queueJob?.cancel()
+        queueJob = null
+        queueKey = null
+        queueSpan = null
+        player.updateQueue(emptyList())
     }
 
     private suspend fun housekeeping() {
@@ -202,6 +254,7 @@ class PlaybackService : MediaLibraryService() {
             failing = true
         }
         player.update(lms, t.playerId, status)
+        status?.let { followQueue(t, it) }
     }
 
     /** Stops the service after a while with the app in the background and nothing playing. */

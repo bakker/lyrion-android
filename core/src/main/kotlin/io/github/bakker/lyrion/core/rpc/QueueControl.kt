@@ -26,9 +26,13 @@ data class QueuePage(
     val duration: Double? = null,
 )
 
-/** Reads [count] queue entries starting at [start]. */
-suspend fun LmsClient.queue(playerId: String, start: Int = 0, count: Int = 500): QueuePage {
+/**
+ * Reads [count] queue entries starting at [start]. With [withDuration] it also asks for the length
+ * of the whole queue, which costs a second request.
+ */
+suspend fun LmsClient.queue(playerId: String, start: Int = 0, count: Int = 500, withDuration: Boolean = true): QueuePage {
     val page = QueueControl.parse(request(playerId, "status", start, count, STATUS_TAGS))
+    if (!withDuration) return page
     // As lms-material asks for it: tag DD gives the length of the whole queue.
     val duration = try {
         QueueControl.parseDuration(request(playerId, "status", "-", 1, "tags:DD"))
@@ -58,4 +62,30 @@ object QueueControl {
             currentIndex = (r["playlist_cur_index"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull(),
         )
     }
+}
+
+/**
+ * Which part of a long queue to mirror in the media session (Android Auto's queue, the system
+ * media controls). Short queues are mirrored whole; a longer one as a window of [size] entries
+ * around the current one, moved along as playback goes on.
+ */
+object QueueWindow {
+    const val SIZE = 500
+    /** Entries kept before the current one, so recently played tracks stay in the list. */
+    const val BEHIND = 50
+    /** Fetch the next window once playback gets this close to either edge. */
+    const val MARGIN = 25
+
+    /** The first queue index to fetch for a queue of [length] entries playing entry [current]. */
+    fun start(current: Int, length: Int, size: Int = SIZE): Int =
+        if (length <= size) 0 else (current - BEHIND).coerceIn(0, length - size)
+
+    /**
+     * True when entries [first]..[last] of a queue of [length] entries no longer cover [current]
+     * with room to spare, so the window has to move.
+     */
+    fun needsMove(first: Int, last: Int, current: Int, length: Int): Boolean =
+        current < first || current > last ||
+            (first > 0 && current - first < MARGIN) ||
+            (last < length - 1 && last - current < MARGIN)
 }

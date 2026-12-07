@@ -47,7 +47,7 @@ class PlayerControlTest {
             MockResponse().setBody(
                 """{"result":{"player_name":"Kitchen","player_connected":1,"power":1,"mode":"play",
                 "time":83.52,"duration":245.3,"mixer volume":-35,"playlist_cur_index":"2","playlist_tracks":12,"playlist shuffle":2,"playlist repeat":"2",
-                "playlist_loop":[{"playlist index":2,"id":1234,"title":"Wish You Were Here","artist":"Pink Floyd",
+                "playlist_timestamp":1765130000.123,"playlist_loop":[{"playlist index":2,"id":1234,"title":"Wish You Were Here","artist":"Pink Floyd",
                 "album":"Wish You Were Here","duration":"334.2","coverid":"ab12cd34",
                 "albumartist":"Various","year":"1975","tracknum":"11","disc":"4","disccount":"5"}],
                 "sync_master":"11:22:33:44:55:66","sync_slaves":"aa:bb:cc:dd:ee:ff"}}""",
@@ -70,6 +70,7 @@ class PlayerControlTest {
         assertEquals(4, s.currentTrack.disc)
         assertEquals(5, s.currentTrack.discCount)
         assertTrue(s.isSynced)
+        assertEquals(1765130000.123, s.playlistTimestamp!!, 0.0001)
         assertEquals(
             "http://${server.hostName}:${server.port}/music/ab12cd34/cover_300x300_o",
             PlayerControl.artworkUrl(client.config, s, 300),

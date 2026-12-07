@@ -683,7 +683,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         if (status.playerId != state.value.selectedPlayerId) return
         val old = state.value.playerStatus
         if (state.value.screen == Screen.Queue &&
-            (old?.queueIndex != status.queueIndex || old?.queueLength != status.queueLength)
+            (old?.queueIndex != status.queueIndex || old?.queueLength != status.queueLength ||
+                old?.playlistTimestamp != status.playlistTimestamp)
         ) {
             loadQueue()
         }

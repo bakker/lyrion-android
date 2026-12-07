@@ -26,10 +26,10 @@ import io.github.bakker.lyrion.core.model.PlayMode
 import io.github.bakker.lyrion.core.model.PlayerStatus
 import io.github.bakker.lyrion.core.rpc.LmsClient
 import io.github.bakker.lyrion.core.rpc.PlayerControl
-import io.github.bakker.lyrion.core.rpc.next
+import io.github.bakker.lyrion.core.rpc.QueueItem
 import io.github.bakker.lyrion.core.rpc.pause
 import io.github.bakker.lyrion.core.rpc.play
-import io.github.bakker.lyrion.core.rpc.previous
+import io.github.bakker.lyrion.core.rpc.playQueueIndex
 import io.github.bakker.lyrion.core.rpc.resume
 import io.github.bakker.lyrion.core.rpc.seek
 import io.github.bakker.lyrion.core.rpc.setMuted
@@ -43,8 +43,12 @@ import kotlinx.coroutines.launch
  * state in the media notification, on the lock screen and to Bluetooth/headset buttons, and turns
  * their presses into LMS commands. The phone's volume keys change the LMS player's volume.
  *
- * The playlist has the current track plus placeholders for the previous and next queue entries,
- * because Media3 only offers previous/next when there is an item to move to.
+ * The playlist mirrors the LMS queue (all of it, or a window around the current entry for very
+ * long queues, see [QueueWindow]), so Android Auto and other media controllers show the same queue
+ * as the app, and choosing an entry there plays it on LMS. Until the queue has been fetched, or
+ * while it is being fetched again after a change, the playlist is the current track plus
+ * placeholders for the previous and next entries, because Media3 only offers previous/next when
+ * there is an item to move to.
  */
 @OptIn(UnstableApi::class)
 class LmsRemotePlayer(
@@ -61,6 +65,10 @@ class LmsRemotePlayer(
     private var playerId: String? = null
     private var status: PlayerStatus? = null
     private var currentIndex = 0
+    /** The fetched queue entries, in play order (contiguous LMS queue indexes). */
+    private var queue: List<QueueItem> = emptyList()
+    /** The LMS queue index of each entry of the playlist last returned by [getState]. */
+    private var lmsIndexes: List<Int> = emptyList()
 
     /**
      * True when the controlled player is this phone's own local player. Its LMS volume is the
@@ -82,6 +90,12 @@ class LmsRemotePlayer(
         invalidateState()
     }
 
+    /** Called on the main thread with freshly fetched queue entries (empty when unknown). */
+    fun updateQueue(entries: List<QueueItem>) {
+        queue = entries
+        invalidateState()
+    }
+
     /**
      * Album covers go out as content:// URIs from [ArtworkProvider]: Android Auto's media card
      * (next to the map) loads artwork only from those, not from an http URL on the LMS server.
@@ -100,6 +114,7 @@ class LmsRemotePlayer(
         val track = s?.currentTrack
         if (lms == null || s == null || track == null) {
             currentIndex = 0
+            lmsIndexes = emptyList()
             return State.Builder()
                 // Android Auto can still start something from the library with no track loaded.
                 .setAvailableCommands(BROWSE_COMMANDS)
@@ -128,12 +143,29 @@ class LmsRemotePlayer(
             .build()
         val hasPrevious = s.queueIndex != null && queueIndex > 0
         val hasNext = s.queueIndex != null && queueIndex < s.queueLength - 1
-        val playlist = buildList {
-            if (hasPrevious) add(placeholder(queueIndex - 1))
-            add(current)
-            if (hasNext) add(placeholder(queueIndex + 1))
+        // The fetched queue, when it still matches what LMS says is playing; otherwise (stale
+        // after an edit, until the new one is in) placeholders around the current track.
+        val entries = queue.takeIf { q ->
+            s.queueIndex != null && q.firstOrNull { it.index == queueIndex }?.track?.id == track.id
         }
-        currentIndex = if (hasPrevious) 1 else 0
+        val playlist: List<MediaItemData>
+        if (entries != null) {
+            playlist = entries.map { if (it.index == queueIndex) current else queueEntry(lms, it) }
+            lmsIndexes = entries.map { it.index }
+            currentIndex = lmsIndexes.indexOf(queueIndex)
+        } else {
+            playlist = buildList {
+                if (hasPrevious) add(placeholder(queueIndex - 1))
+                add(current)
+                if (hasNext) add(placeholder(queueIndex + 1))
+            }
+            lmsIndexes = buildList {
+                if (hasPrevious) add(queueIndex - 1)
+                add(queueIndex)
+                if (hasNext) add(queueIndex + 1)
+            }
+            currentIndex = if (hasPrevious) 1 else 0
+        }
 
         val volumeControl = !s.volumeFixed && !isPhonePlayer
         val commands = Player.Commands.Builder()
@@ -145,6 +177,9 @@ class LmsRemotePlayer(
                 Player.COMMAND_GET_METADATA,
                 Player.COMMAND_SEEK_TO_PREVIOUS,
                 Player.COMMAND_SEEK_TO_NEXT,
+                // Choosing an entry in Android Auto's queue.
+                Player.COMMAND_SEEK_TO_MEDIA_ITEM,
+                Player.COMMAND_SEEK_TO_DEFAULT_POSITION,
             )
             .addAll(BROWSE_COMMANDS)
             .addIf(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, hasPrevious)
@@ -160,6 +195,7 @@ class LmsRemotePlayer(
         return State.Builder()
             .setAvailableCommands(commands)
             .setPlaylist(playlist)
+            .setPlaylistMetadata(QUEUE_METADATA)
             .setCurrentMediaItemIndex(currentIndex)
             .setPlayWhenReady(playing, Player.PLAY_WHEN_READY_CHANGE_REASON_REMOTE)
             .setPlaybackState(if (s.mode == PlayMode.Stop || !s.isPoweredOn) Player.STATE_IDLE else Player.STATE_READY)
@@ -202,6 +238,25 @@ class LmsRemotePlayer(
     // Nothing to prepare: the LMS player does the playing.
     override fun handlePrepare(): ListenableFuture<*> = Futures.immediateVoidFuture()
 
+    /** A queue entry other than the current one, with its cover for Android Auto's queue list. */
+    private fun queueEntry(lms: LmsClient, entry: QueueItem): MediaItemData {
+        val t = entry.track
+        val artwork = t.coverId?.let { ArtworkProvider.uri(artworkAuthority, it) }
+            ?: PlayerControl.trackArtworkUrl(lms.config, t, ArtworkProvider.SMALL)?.let(Uri::parse)
+        val metadata = MediaMetadata.Builder()
+            .setTitle(t.title)
+            .setDisplayTitle(t.title)
+            .setSubtitle(t.artist)
+            .setArtist(t.artist)
+            .setAlbumTitle(t.album)
+            .setArtworkUri(artwork)
+            .build()
+        return MediaItemData.Builder("q${entry.index}")
+            .setMediaItem(MediaItem.Builder().setMediaId(t.id ?: "q${entry.index}").setMediaMetadata(metadata).build())
+            .setDurationUs(t.duration?.let { (it * 1_000_000).toLong() } ?: C.TIME_UNSET)
+            .build()
+    }
+
     private fun placeholder(index: Int) =
         MediaItemData.Builder("q$index")
             .setMediaItem(MediaItem.Builder().setMediaId("q$index").build())
@@ -218,10 +273,15 @@ class LmsRemotePlayer(
     // "Stop" from a headset or the system: pause, so the queue position is kept.
     override fun handleStop(): ListenableFuture<*> = send { pause(it) }
 
-    override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> = when {
-        mediaItemIndex != C.INDEX_UNSET && mediaItemIndex > currentIndex -> send { next(it) }
-        mediaItemIndex != C.INDEX_UNSET && mediaItemIndex < currentIndex -> send { previous(it) }
-        else -> send { seek(it, positionMs.coerceAtLeast(0) / 1000.0) }
+    override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
+        val target = lmsIndexes.getOrNull(mediaItemIndex)
+        val playing = lmsIndexes.getOrNull(currentIndex)
+        return when {
+            mediaItemIndex == C.INDEX_UNSET || mediaItemIndex == currentIndex || target == null || playing == null ->
+                send { seek(it, positionMs.coerceAtLeast(0) / 1000.0) }
+            // Next, previous, or an entry chosen in the queue: all are a jump to that queue index.
+            else -> send { playQueueIndex(it, target) }
+        }
     }
 
     override fun handleSetDeviceVolume(deviceVolume: Int, flags: Int): ListenableFuture<*> =
@@ -258,6 +318,7 @@ class LmsRemotePlayer(
     private companion object {
         const val TAG = "RemotePlayer"
         const val VOLUME_STEP = 5
+        val QUEUE_METADATA: MediaMetadata = MediaMetadata.Builder().setTitle("Queue").build()
         val BROWSE_COMMANDS: Player.Commands = Player.Commands.Builder()
             .addAll(Player.COMMAND_SET_MEDIA_ITEM, Player.COMMAND_CHANGE_MEDIA_ITEMS, Player.COMMAND_PREPARE)
             .build()

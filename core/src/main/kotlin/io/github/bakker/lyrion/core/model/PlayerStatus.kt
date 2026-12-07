@@ -59,6 +59,11 @@ data class PlayerStatus(
     val repeat: RepeatMode = RepeatMode.Off,
     /** True when this player is in a sync group. */
     val isSynced: Boolean = false,
+    /**
+     * LMS "playlist_timestamp": changes whenever the queue's contents or order change (not when
+     * playback moves to another entry), so a client knows when to fetch the queue again.
+     */
+    val playlistTimestamp: Double? = null,
 )
 
 /** LMS "playlist shuffle": 0 off, 1 by track, 2 by release (album). */
