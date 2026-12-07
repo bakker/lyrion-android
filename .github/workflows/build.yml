@@ -40,13 +40,15 @@ jobs:
           ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
         run: ./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug
 
+      # Artifacts count against the account's Actions storage quota; once it is full every run
+      # fails at the upload. The nightly APK is a release, so short-lived artifacts are enough.
       - name: Upload UI screenshots
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: screenshots-${{ github.sha }}
           path: app/build/screenshots/
-          retention-days: 14
+          retention-days: 3
           if-no-files-found: ignore
 
       # Also keep them on the "screenshots" branch (one folder per branch), so they can be viewed
@@ -78,7 +80,7 @@ jobs:
         with:
           name: lyrion-android-debug-${{ github.sha }}
           path: app/build/outputs/apk/debug/*.apk
-          retention-days: 14
+          retention-days: 3
 
       - name: Publish nightly APK (main only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -105,3 +107,4 @@ jobs:
           path: |
             core/build/reports/tests/
             app/build/reports/tests/
+          retention-days: 3
