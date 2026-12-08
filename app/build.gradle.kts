@@ -86,11 +86,13 @@ android {
 
     // The built-in Tailscale is native code (about 7 MB compressed per CPU type), so each CPU type
     // gets its own APK, plus a universal one. Play builds an app bundle and splits it itself.
+    // No x86_64 APK of its own: only emulators and some Chromebooks need it, and the universal
+    // APK (which keeps every CPU type) covers them.
     splits {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            include("arm64-v8a", "armeabi-v7a")
             isUniversalApk = true
         }
     }
