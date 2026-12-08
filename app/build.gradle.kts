@@ -86,8 +86,7 @@ android {
 
     // The built-in Tailscale is native code (about 7 MB compressed per CPU type), so each CPU type
     // gets its own APK, plus a universal one. Play builds an app bundle and splits it itself.
-    // No x86_64 APK of its own: only emulators and some Chromebooks need it, and the universal
-    // APK (which keeps every CPU type) covers them.
+    // ARM only: no phone that LyrAMP targets is x86/x86_64 (that's emulators and some Chromebooks).
     splits {
         abi {
             isEnable = true
@@ -100,6 +99,8 @@ android {
     packaging {
         // Compressed in the APK: a much smaller download for GitHub and F-Droid users.
         jniLibs.useLegacyPackaging = true
+        // ARM only (see splits): drop the x86 code that libraries bring along, universal APK too.
+        jniLibs.excludes += setOf("lib/x86/**", "lib/x86_64/**")
     }
 
     testOptions {

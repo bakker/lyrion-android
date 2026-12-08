@@ -12,7 +12,7 @@ Android specifics:
 
 ## Build
 
-The Gradle build runs `build-aar.sh` when these sources change; it needs [Go](https://go.dev/dl/) (version in `go.mod`) and the Android NDK. It installs gomobile at the version pinned in `go.mod` and writes `app/libs/tsbridge.aar` (arm64, armv7, x86_64).
+The Gradle build runs `build-aar.sh` when these sources change; it needs [Go](https://go.dev/dl/) (version in `go.mod`) and the Android NDK. It installs gomobile at the version pinned in `go.mod` and writes `app/libs/tsbridge.aar` (arm64 and armv7; the app is not built for x86 or x86_64).
 
 ## Test
 
