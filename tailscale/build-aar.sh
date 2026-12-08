@@ -32,7 +32,7 @@ export PATH="$BIN:$PATH"
 
 mkdir -p "$(dirname "$OUT")"
 gomobile bind \
-  -target=android/arm64,android/arm,android/amd64 \
+  -target=android/arm64,android/arm \
   -androidapi 26 \
   -javapkg=io.github.bakker.lyrion.tailscale \
   -tags "$TAGS" \

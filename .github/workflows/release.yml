@@ -52,7 +52,7 @@ jobs:
           mkdir -p dist
           # One APK per CPU type (the built-in Tailscale is native code), plus a universal one.
           cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "dist/lyrion-android-$VERSION.apk"
-          for abi in armeabi-v7a x86_64 universal; do
+          for abi in armeabi-v7a universal; do
             cp "app/build/outputs/apk/release/app-$abi-release.apk" "dist/lyrion-android-$VERSION-$abi.apk"
           done
 
