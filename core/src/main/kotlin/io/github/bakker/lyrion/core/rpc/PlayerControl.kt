@@ -113,6 +113,7 @@ object PlayerControl {
             repeat = r.num("playlist repeat")?.toInt()
                 .let { code -> RepeatMode.entries.firstOrNull { it.code == code } } ?: RepeatMode.Off,
             isSynced = r["sync_master"] != null || r["sync_slaves"] != null,
+            playlistTimestamp = r.num("playlist_timestamp"),
         )
     }
 
