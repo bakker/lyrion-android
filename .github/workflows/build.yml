@@ -43,6 +43,8 @@ jobs:
       # Artifacts count against the account's Actions storage quota; once it is full every run
       # fails at the upload. The nightly APK is a release, so short-lived artifacts are enough.
       - name: Upload UI screenshots
+        # Optional: a full artifact storage quota must not fail the build or skip the nightly.
+        continue-on-error: true
         if: always()
         uses: actions/upload-artifact@v7
         with:
@@ -76,6 +78,8 @@ jobs:
           git -C "$shots" push origin HEAD:refs/heads/screenshots
 
       - name: Upload debug APK
+        # Optional: a full artifact storage quota must not fail the build or skip the nightly.
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: lyrion-android-debug-${{ github.sha }}
@@ -100,6 +104,8 @@ jobs:
             --notes "Debug build of the latest commit on main ($GITHUB_SHA). For testing; it installs next to release builds as \"LyrAMP\" with the .debug app ID. Most phones need lyrion-android-nightly.apk (64-bit ARM); older 32-bit phones the armeabi-v7a one; universal works everywhere but is bigger. Direct link: https://github.com/${{ github.repository }}/releases/download/nightly/lyrion-android-nightly.apk"
 
       - name: Upload test reports
+        # Optional: a full artifact storage quota must not fail the build or skip the nightly.
+        continue-on-error: true
         if: failure()
         uses: actions/upload-artifact@v7
         with:
