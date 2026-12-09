@@ -213,3 +213,34 @@ class OfflineTest {
         }
     }
 }
+
+class LocalCopyTest {
+    private fun info(json: String) = io.github.bakker.lyrion.core.offline.LocalCopy.parse(Json.parseToJsonElement(json).jsonObject)
+
+    @Test fun nextTrackIsTheOneAfterTheCurrent() {
+        val i = info("""{"time":"201.2","playlist repeat":0,"playlist_loop":[{"id":5},{"id":9}]}""")
+        assertEquals("9" to 0.0, io.github.bakker.lyrion.core.offline.LocalCopy.pick(i, io.github.bakker.lyrion.core.offline.LocalCopy.Moment.Next))
+    }
+
+    @Test fun repeatTrackRepeatsTheCurrent() {
+        val i = info("""{"time":"201.2","playlist repeat":"1","playlist_loop":[{"id":5},{"id":9}]}""")
+        assertEquals("5" to 0.0, io.github.bakker.lyrion.core.offline.LocalCopy.pick(i, io.github.bakker.lyrion.core.offline.LocalCopy.Moment.Next))
+    }
+
+    @Test fun afterAStopTheCurrentTrackFromTheStart() {
+        val i = info("""{"time":"0.2","playlist_loop":[{"id":5},{"id":9}]}""")
+        assertEquals("5" to 0.0, io.github.bakker.lyrion.core.offline.LocalCopy.pick(i, io.github.bakker.lyrion.core.offline.LocalCopy.Moment.AfterStop))
+    }
+
+    @Test fun aSeekIsStreamed() {
+        val i = info("""{"time":"63.5","playlist_loop":[{"id":5},{"id":9}]}""")
+        assertNull(io.github.bakker.lyrion.core.offline.LocalCopy.pick(i, io.github.bakker.lyrion.core.offline.LocalCopy.Moment.AfterStop))
+    }
+
+    @Test fun unclearOrRemoteStreams() {
+        val i = info("""{"time":"0","playlist_loop":[{"id":-77,"remote":1},{"id":9}]}""")
+        assertNull(io.github.bakker.lyrion.core.offline.LocalCopy.pick(i, io.github.bakker.lyrion.core.offline.LocalCopy.Moment.AfterStop))
+        assertNull(io.github.bakker.lyrion.core.offline.LocalCopy.pick(i, io.github.bakker.lyrion.core.offline.LocalCopy.Moment.Unclear))
+        assertNull(io.github.bakker.lyrion.core.offline.LocalCopy.pick(info("""{"playlist_loop":[{"id":5}]}"""), io.github.bakker.lyrion.core.offline.LocalCopy.Moment.Next))
+    }
+}

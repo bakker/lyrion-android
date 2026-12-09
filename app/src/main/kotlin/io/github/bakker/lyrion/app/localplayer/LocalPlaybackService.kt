@@ -32,6 +32,8 @@ import io.github.bakker.lyrion.app.AppLog
 import io.github.bakker.lyrion.app.LyrionApp
 import io.github.bakker.lyrion.app.R
 import io.github.bakker.lyrion.app.ui.MainActivity
+import io.github.bakker.lyrion.core.offline.LocalCopy
+import io.github.bakker.lyrion.core.offline.streamingInfo
 import io.github.bakker.lyrion.core.rpc.LmsClient
 import io.github.bakker.lyrion.core.rpc.pause
 import io.github.bakker.lyrion.core.rpc.playingAndNextTrackIds
@@ -64,6 +66,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Credentials
 import okhttp3.Request
 import okhttp3.Response
@@ -302,6 +305,22 @@ class LocalPlaybackService : Service() {
                 sentTrackStartStatus = false // a new strm-s needs a new STMs
                 sentDecoderReady = false
                 sentBufferReady = command.autoStart
+                val moment = when {
+                    command.directStreaming -> null
+                    // Playing, with nothing queued after it yet: this is the next track, for gapless.
+                    player.readyForPlaybackOrBuffering && player.queuedAhead == 0 -> LocalCopy.Moment.Next
+                    player.readyForPlaybackOrBuffering -> LocalCopy.Moment.Unclear
+                    stoppedByLms -> LocalCopy.Moment.AfterStop
+                    else -> LocalCopy.Moment.Unclear
+                }
+                stoppedByLms = false
+                val local = moment?.let { localCopy(it) }
+                if (local != null) {
+                    player.playFile(local.first, local.second, command.replayGain, command.autoStart)
+                    // As if the stream had arrived in full at once: LMS can send the next track.
+                    onStreamDownloaded()
+                    return
+                }
                 // Through the built-in Tailscale, the stream from the server takes the same way.
                 val uri = app.settings.server?.let { app.remote.streamUri(it, command.uri) } ?: command.uri
                 player.play(
@@ -343,9 +362,13 @@ class LocalPlaybackService : Service() {
             is CommandPacket.StreamStop -> {
                 if (player.readyForPlaybackOrBuffering) AppLog.i(TAG, "LMS stopped playback")
                 player.stop()
+                stoppedByLms = true
             }
 
-            is CommandPacket.StreamFlush -> player.stop()
+            is CommandPacket.StreamFlush -> {
+                player.stop()
+                stoppedByLms = true
+            }
 
             is CommandPacket.StreamStatus -> sendStatus(StatusType.Timer(command.timestamp))
 
@@ -363,6 +386,32 @@ class LocalPlaybackService : Service() {
 
             is CommandPacket.Other -> Unit
         }
+    }
+
+    /** LMS stopped the player; the next stream it sends is then the current track (see [LocalCopy]). */
+    private var stoppedByLms = false
+
+    /**
+     * The downloaded copy of the track LMS just sent a stream for, when there is one and the track
+     * is certain; null to play the stream. Asks LMS which track it is (its stream URL doesn't say),
+     * waiting briefly: on a weak connection the stream is played as before.
+     */
+    private suspend fun localCopy(moment: LocalCopy.Moment): Pair<Uri, Long>? {
+        if (app.offline.catalog.value.downloadedCount == 0) return null
+        val client = lms ?: return null
+        val info = withTimeoutOrNull(2_500) {
+            try {
+                client.streamingInfo(SlimProtoCodec.playerId(deviceId))
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Could not ask which track is streamed: ${e.message}")
+                null
+            }
+        } ?: return null
+        val (trackId, _) = LocalCopy.pick(info, moment) ?: return null
+        val track = app.offline.catalog.value.tracks[trackId] ?: return null
+        val file = app.offline.file(track) ?: return null
+        AppLog.i(TAG, "Playing the downloaded copy instead of the stream")
+        return Uri.fromFile(file) to file.length()
     }
 
     /**

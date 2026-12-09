@@ -44,6 +44,7 @@ import androidx.media3.exoplayer.source.LoadEventInfo
 import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.exoplayer.source.ProgressiveMediaExtractor
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.extractor.DefaultExtractorsFactory
 import io.github.bakker.lyrion.core.stream.NetworkSimulator
 import io.github.bakker.lyrion.core.stream.StreamDownload
@@ -57,7 +58,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Response
 
 class LocalPlayer(
-    context: Context,
+    private val context: Context,
     private val onPlaybackReady: (buffering: Boolean) -> Unit = {},
     private val onPlaybackAdvancedToNextTrack: () -> Unit = {},
     private val onPauseStateChanged: (paused: Boolean) -> Unit = {},
@@ -118,6 +119,9 @@ class LocalPlayer(
         player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING
     val readyForPlayback get() = player.playbackState == Player.STATE_READY
     val isPlaying get() = player.playbackState == Player.STATE_READY && player.playWhenReady
+
+    /** Tracks queued after the playing one (LMS sends at most one ahead). */
+    val queuedAhead get() = (player.mediaItemCount - player.currentMediaItemIndex - 1).coerceAtLeast(0)
 
     /**
      * Replay gain per queued stream, by media id. The LMS volume itself is not applied here: it
@@ -290,6 +294,35 @@ class LocalPlayer(
         }
     }
 
+    /**
+     * Plays a downloaded copy of the track LMS asked for instead of its stream. To LMS it looks
+     * like a stream that arrived at once: the caller reports it as fully downloaded.
+     */
+    @OptIn(UnstableApi::class)
+    fun playFile(uri: Uri, bytes: Long, replayGain: Float, autoStart: Boolean) {
+        val mediaId = "f${nextMediaId++}"
+        replayGains[mediaId] = replayGain
+        val mediaItem = MediaItem.Builder().setMediaId(mediaId).setUri(uri).build()
+        val idle = player.playbackState == Player.STATE_IDLE
+        if (idle) {
+            forgetStreams(keep = emptySet())
+            playingMediaId = mediaId
+        }
+        downloadedBytes.addAndGet(bytes)
+        // Its end of loading says nothing new: it was reported as downloaded already.
+        spooledIds += mediaId
+        val mediaSource = ProgressiveMediaSource.Factory(DefaultDataSource.Factory(context), DefaultExtractorsFactory())
+            .createMediaSource(mediaItem)
+        if (idle) {
+            replayGains.keys.retainAll(setOf(mediaId))
+            player.setMediaSource(mediaSource)
+            player.prepare()
+            player.playWhenReady = autoStart
+        } else {
+            player.addMediaSource(mediaSource)
+        }
+    }
+
     fun stop() {
         player.stop()
         forgetStreams(keep = emptySet())
@@ -307,6 +340,8 @@ class LocalPlayer(
             downloads.remove(id)?.cancel()
             spooledIds -= id
         }
+        // Downloaded copies (no download of their own) that left the queue.
+        spooledIds.retainAll { it in keep || it in downloads }
     }
 
     @OptIn(UnstableApi::class)
