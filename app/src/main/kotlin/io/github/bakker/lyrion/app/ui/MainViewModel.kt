@@ -96,6 +96,12 @@ import io.github.bakker.lyrion.core.rpc.playlists
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import java.io.IOException
+import io.github.bakker.lyrion.core.library.LibraryCache
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -298,6 +304,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         // Home Wi-Fi to mobile data and back: in Auto the route may change under a live connection.
         viewModelScope.launch { app.remote.generation.drop(1).collect { reroute() } }
         viewModelScope.launch { app.mediaQuality.status.collect { q -> _state.update { it.copy(qualityStatus = q) } } }
+        viewModelScope.launch {
+            // A rescan can add, remove and renumber albums: drop the stored lists.
+            state.map { it.status?.lastScan }.distinctUntilChanged().filterNotNull().collect { scan ->
+                if (withContext(Dispatchers.IO) { libraryCache.checkScan(scan) }) AppLog.i(TAG, "Library rescanned; stored lists dropped")
+            }
+        }
         viewModelScope.launch {
             app.offline.catalog.collect { c ->
                 _state.update { it.copy(offline = c) }
@@ -1447,22 +1459,99 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         }
         val lms = client ?: return
         viewModelScope.launch {
-            try {
-                when (view) {
-                    LibraryView.Home -> _state.update { it.copy(newMusic = lms.browse(BrowseCategory.NewMusic, count = 25).items) }
-                    LibraryView.MyMusic -> Unit
-                    is LibraryView.Category -> _state.update { it.copy(libraryItems = lms.browse(view.category).items) }
-                    is LibraryView.WorkAlbums -> _state.update { it.copy(libraryItems = lms.workAlbums(view.work).items) }
-                    is LibraryView.Albums -> _state.update { it.copy(libraryItems = lms.albums(view.artistId).items) }
-                    is LibraryView.Tracks -> _state.update { it.copy(libraryItems = lms.albumTracks(view.album.id).items) }
-                    is LibraryView.Search -> _state.update { it.copy(searchResults = lms.search(view.term)) }
-                    LibraryView.Playlists -> _state.update { it.copy(libraryItems = lms.playlists().items) }
-                    is LibraryView.PlaylistTracks -> _state.update { it.copy(libraryItems = lms.playlistTracks(view.playlist.id).items) }
-                    LibraryView.Downloads, is LibraryView.Downloaded -> Unit
+            if (view is LibraryView.Search) {
+                try {
+                    _state.update { it.copy(searchResults = lms.search(view.term)) }
+                } catch (e: IOException) {
+                    AppLog.w(TAG, "Library request failed", e)
+                    _state.update { it.copy(libraryItems = emptyList(), libraryMessage = "Could not load: ${e.message}") }
                 }
+                return@launch
+            }
+            if (view == LibraryView.MyMusic) return@launch
+            if (view is LibraryView.Category && view.category == BrowseCategory.RandomReleases) {
+                loadRandomReleases(lms, view)
+                return@launch
+            }
+            val key = libraryKey(view) ?: return@launch
+            // Show the list stored on the phone at once; the server's answer replaces it if it changed.
+            val stored = withContext(Dispatchers.IO) { libraryCache.get(key) }
+            if (stored != null) showLibrary(view, stored)
+            try {
+                val fresh = when (view) {
+                    LibraryView.Home -> lms.browse(BrowseCategory.NewMusic, count = 25).items
+                    is LibraryView.Category -> lms.browse(view.category).items
+                    is LibraryView.WorkAlbums -> lms.workAlbums(view.work).items
+                    is LibraryView.Albums -> lms.albums(view.artistId).items
+                    is LibraryView.Tracks -> lms.albumTracks(view.album.id).items
+                    LibraryView.Playlists -> lms.playlists().items
+                    is LibraryView.PlaylistTracks -> lms.playlistTracks(view.playlist.id).items
+                    else -> return@launch
+                }
+                val changed = withContext(Dispatchers.IO) { libraryCache.put(key, fresh) }
+                if (changed || stored == null) showLibrary(view, fresh)
             } catch (e: IOException) {
                 AppLog.w(TAG, "Library request failed", e)
+                if (stored == null) {
+                    _state.update { it.copy(libraryItems = emptyList(), libraryMessage = "Could not load: ${e.message}") }
+                } else if (isShowing(view)) {
+                    _state.update { it.copy(libraryMessage = "The server can't be reached: showing the list saved on this phone.") }
+                }
+            }
+        }
+    }
+
+    /** Library lists stored on the phone, per server; cleared when the server rescans its library. */
+    private val libraryCache by lazy { LibraryCache(java.io.File(app.cacheDir, "library")) }
+
+    /** Where [view]'s list is stored; null for lists that aren't stored. */
+    private fun libraryKey(view: LibraryView): String? {
+        val server = state.value.server ?: return null
+        val name = when (view) {
+            LibraryView.Home -> "home-new"
+            is LibraryView.Category -> "category:${view.category.name}"
+            is LibraryView.WorkAlbums -> "work:${view.work.id}:${view.work.composerId}"
+            is LibraryView.Albums -> "albums:${view.artistId}"
+            is LibraryView.Tracks -> "tracks:${view.album.id}"
+            LibraryView.Playlists -> "playlists"
+            is LibraryView.PlaylistTracks -> "playlist:${view.playlist.id}"
+            else -> return null
+        }
+        return "${server.host}:${server.port}|$name"
+    }
+
+    private fun isShowing(view: LibraryView) = view == LibraryView.Home || state.value.libraryStack.lastOrNull() == view
+
+    private fun showLibrary(view: LibraryView, items: List<LibraryItem>) {
+        if (!isShowing(view)) return
+        _state.update {
+            if (view == LibraryView.Home) it.copy(newMusic = items) else it.copy(libraryItems = items)
+        }
+    }
+
+    /**
+     * Random Releases, lms-material's most-used list: a random set can't be refreshed in place, so
+     * the next set is fetched in the background and stored. Opening the list shows it at once.
+     */
+    private suspend fun loadRandomReleases(lms: LmsClient, view: LibraryView.Category) {
+        val server = state.value.server ?: return
+        val key = "${server.host}:${server.port}|random-next"
+        val ready = withContext(Dispatchers.IO) { libraryCache.get(key) }
+        try {
+            if (ready != null) {
+                showLibrary(view, ready)
+            } else {
+                showLibrary(view, lms.browse(view.category).items)
+            }
+            val next = lms.browse(view.category).items
+            withContext(Dispatchers.IO) { libraryCache.put(key, next) }
+        } catch (e: IOException) {
+            AppLog.w(TAG, "Random Releases request failed", e)
+            if (ready == null) {
                 _state.update { it.copy(libraryItems = emptyList(), libraryMessage = "Could not load: ${e.message}") }
+            } else {
+                // Shown once; the next visit fetches a new set.
+                withContext(Dispatchers.IO) { libraryCache.remove(key) }
             }
         }
     }
