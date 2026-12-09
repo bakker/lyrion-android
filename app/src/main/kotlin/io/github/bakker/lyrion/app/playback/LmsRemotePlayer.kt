@@ -43,9 +43,9 @@ import kotlinx.coroutines.launch
  * state in the media notification, on the lock screen and to Bluetooth/headset buttons, and turns
  * their presses into LMS commands. The phone's volume keys change the LMS player's volume.
  *
- * The playlist mirrors the LMS queue (all of it, or a window around the current entry for very
- * long queues, see [QueueWindow]), so Android Auto and other media controllers show the same queue
- * as the app, and choosing an entry there plays it on LMS. Until the queue has been fetched, or
+ * The playlist mirrors the LMS queue from the entry before the current one onwards (up to the
+ * end of the fetched window for very long queues, see [QueueWindow]), so Android Auto and other
+ * media controllers show what the app's queue shows, and choosing an entry there plays it on LMS. Until the queue has been fetched, or
  * while it is being fetched again after a change, the playlist is the current track plus
  * placeholders for the previous and next entries, because Media3 only offers previous/next when
  * there is an item to move to.
@@ -148,6 +148,10 @@ class LmsRemotePlayer(
         val entries = queue.takeIf { q ->
             s.queueIndex != null && q.firstOrNull { it.index == queueIndex }?.track?.id == track.id
         }
+            // Android Auto's queue list opens at the top and doesn't scroll to the playing track,
+            // so start the list just before it: the previous track, then the current one, then
+            // what's coming. It moves along as playback goes on.
+            ?.filter { it.index >= queueIndex - PLAYED_SHOWN }
         val playlist: List<MediaItemData>
         if (entries != null) {
             playlist = entries.map { if (it.index == queueIndex) current else queueEntry(lms, it) }
@@ -318,6 +322,8 @@ class LmsRemotePlayer(
     private companion object {
         const val TAG = "RemotePlayer"
         const val VOLUME_STEP = 5
+        /** Already played queue entries kept at the top of the published queue. */
+        const val PLAYED_SHOWN = 1
         val QUEUE_METADATA: MediaMetadata = MediaMetadata.Builder().setTitle("Queue").build()
         val BROWSE_COMMANDS: Player.Commands = Player.Commands.Builder()
             .addAll(Player.COMMAND_SET_MEDIA_ITEM, Player.COMMAND_CHANGE_MEDIA_ITEMS, Player.COMMAND_PREPARE)
