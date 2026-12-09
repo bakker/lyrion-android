@@ -21,6 +21,8 @@ import androidx.compose.ui.unit.dp
 object PlayerIcons {
     val Play = icon("Play", "M8,5v14l11,-7z")
     val Download = icon("FileDownload", "M19,9h-4V3H9v6H5l7,7 7,-7zM5,18v2h14v-2H5z")
+    val ArrowDropDown = icon("ArrowDropDown", "M7,10l5,5 5,-5z")
+    val ArrowDropUp = icon("ArrowDropUp", "M7,14l5,-5 5,5z")
     val Save = icon("Save", "M17,3H5c-1.11,0 -2,0.9 -2,2v14c0,1.1 0.89,2 2,2h14c1.1,0 2,-0.9 2,-2V7l-4,-4zM12,19c-1.66,0 -3,-1.34 -3,-3s1.34,-3 3,-3 3,1.34 3,3 -1.34,3 -3,3zM15,9H5V5h10v4z")
     val PlaylistPlay = icon("PlaylistPlay", "M19,9H2v2h17V9zM19,5H2v2h17V5zM2,15h13v-2H2V15zM17,13v6l5,-3L17,13z")
     val DownloadDone = icon("DownloadDone", "M5,18h14v2H5v-2zM9.6,15.3L5,10.7l2,-1.9 2.6,2.6L17,4l2,2 -9.4,9.3z")

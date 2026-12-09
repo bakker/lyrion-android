@@ -6,12 +6,12 @@
  * License, or (at your option) any later version. See the LICENSE file for details.
  */
 
-@file:OptIn(ExperimentalMaterial3Api::class)
-
 package io.github.bakker.lyrion.app.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -19,11 +19,10 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -37,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.PopupProperties
 
 /**
  * lms-material's "Save play queue" dialog: a name, with the saved playlists to pick from (picking
@@ -91,18 +91,30 @@ fun SaveQueueFields(
     val matches = info.existing.filter { trimmed.isEmpty() || (it.contains(trimmed, ignoreCase = true) && it != trimmed) }
     val open = expanded && matches.isNotEmpty()
     Column {
-        ExposedDropdownMenuBox(expanded = open, onExpandedChange = { expanded = it }) {
+        Box {
             OutlinedTextField(
                 value = name,
                 onValueChange = { onName(it); expanded = true },
                 label = { Text("Name") },
                 singleLine = true,
-                trailingIcon = { if (info.existing.isNotEmpty()) ExposedDropdownMenuDefaults.TrailingIcon(expanded = open) },
+                trailingIcon = {
+                    if (info.existing.isNotEmpty()) {
+                        IconButton(onClick = { expanded = !open }) {
+                            Icon(if (open) PlayerIcons.ArrowDropUp else PlayerIcons.ArrowDropDown, contentDescription = "Saved playlists")
+                        }
+                    }
+                },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { submit() }),
-                modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable),
+                modifier = Modifier.fillMaxWidth(),
             )
-            ExposedDropdownMenu(expanded = open, onDismissRequest = { expanded = false }) {
+            // Not focusable, so typing goes on while the matching playlists show.
+            DropdownMenu(
+                expanded = open,
+                onDismissRequest = { expanded = false },
+                properties = PopupProperties(focusable = false),
+                modifier = Modifier.heightIn(max = 280.dp),
+            ) {
                 matches.take(50).forEach { existing ->
                     DropdownMenuItem(text = { Text(existing) }, onClick = { onName(existing); expanded = false })
                 }
