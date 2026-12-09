@@ -81,6 +81,7 @@ import io.github.bakker.lyrion.core.rpc.MusicInfo
 import io.github.bakker.lyrion.core.rpc.musicInfo
 import io.github.bakker.lyrion.core.model.Track
 import io.github.bakker.lyrion.app.offline.DownloadProgress
+import io.github.bakker.lyrion.app.offline.DownloadWorker
 import io.github.bakker.lyrion.app.offline.OfflineSnapshot
 import io.github.bakker.lyrion.core.offline.DownloadQuality
 import io.github.bakker.lyrion.core.offline.OfflineCatalog
@@ -88,10 +89,8 @@ import io.github.bakker.lyrion.core.offline.OfflineKind
 import io.github.bakker.lyrion.core.offline.OfflineTrack
 import io.github.bakker.lyrion.core.offline.offlineKind
 import io.github.bakker.lyrion.core.offline.DownloadEstimate
-import io.github.bakker.lyrion.core.offline.playerBitrateLimit
 import io.github.bakker.lyrion.core.offline.queueDownloadEstimate
 import io.github.bakker.lyrion.core.rpc.saveQueue
-import io.github.bakker.lyrion.core.slimproto.SlimProtoCodec
 import io.github.bakker.lyrion.core.rpc.playlistTracks
 import io.github.bakker.lyrion.core.rpc.playlists
 import kotlinx.coroutines.async
@@ -1185,23 +1184,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
             }
             val estimate = try {
                 val onPhone = app.offline.catalog.value.tracks.values.filter { it.isDownloaded }.map { it.id }.toSet()
-                lms.queueDownloadEstimate(id, downloadLimit(lms), onPhone)
+                lms.queueDownloadEstimate(id, DownloadWorker.downloadLimit(app), onPhone)
             } catch (e: IOException) {
                 AppLog.w(TAG, "Estimating the queue download failed", e)
                 null
             }
             _state.update { s -> s.copy(saveQueue = s.saveQueue?.copy(estimate = estimate, estimating = false)) }
         }
-    }
-
-    /** The bitrate limit downloads use, as DownloadWorker works it out. */
-    private suspend fun downloadLimit(lms: LmsClient): Int = when (val q = app.settings.downloadQuality) {
-        DownloadQuality.FOLLOW_PLAYER -> try {
-            lms.playerBitrateLimit(SlimProtoCodec.playerId(app.settings.deviceId))
-        } catch (e: IOException) {
-            DownloadQuality.NO_LIMIT
-        }
-        else -> q
     }
 
     override fun dismissSaveQueue() {
