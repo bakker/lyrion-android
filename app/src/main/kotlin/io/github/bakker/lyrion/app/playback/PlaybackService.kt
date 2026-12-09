@@ -29,6 +29,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import io.github.bakker.lyrion.app.AppLog
 import io.github.bakker.lyrion.app.LyrionApp
+import io.github.bakker.lyrion.app.offline.OfflinePlayer
 import io.github.bakker.lyrion.app.ui.MainActivity
 import io.github.bakker.lyrion.core.comet.CometClient
 import io.github.bakker.lyrion.core.comet.liveOrPoll
@@ -51,6 +52,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Keeps a media session for the chosen LMS player, kept current by LMS live (Comet) updates: notification and lock-screen controls,
@@ -132,6 +134,17 @@ class PlaybackService : MediaLibraryService() {
             }
         }
         scope.launch { housekeeping() }
+        // Offline (downloaded music, no server): the session follows the phone's own player.
+        scope.launch {
+            app.playback.offline.collect { offline ->
+                val wanted = if (offline) app.offlinePlayer.exo else player
+                if (session.player !== wanted) {
+                    if (!offline) app.offlinePlayer.pause()
+                    session.player = wanted
+                    AppLog.i(TAG, if (offline) "Media controls follow the offline player" else "Media controls follow the LMS player")
+                }
+            }
+        }
         AppLog.i(TAG, "Playback service started")
     }
 
@@ -142,7 +155,7 @@ class PlaybackService : MediaLibraryService() {
      * default when the session isn't playing. Just stop the service unless something is playing.
      */
     override fun onTaskRemoved(rootIntent: Intent?) {
-        if (!player.isLmsPlaying) stopSelf()
+        if (!player.isLmsPlaying && !app.offlinePlayer.isPlaying) stopSelf()
     }
 
     override fun onDestroy() {
@@ -259,7 +272,7 @@ class PlaybackService : MediaLibraryService() {
 
     /** Stops the service after a while with the app in the background and nothing playing. */
     private fun stopIfIdle(): Boolean {
-        if (app.playback.appVisible.value || player.isLmsPlaying) {
+        if (app.playback.appVisible.value || player.isLmsPlaying || app.offlinePlayer.isPlaying) {
             idleSince = null
             return false
         }
@@ -294,7 +307,9 @@ class PlaybackService : MediaLibraryService() {
 
     private suspend fun playMediaId(mediaId: String) {
         when (val request = carLibrary.parse(mediaId)) {
+            is CarLibrary.PlayRequest.Offline -> playOffline(request)
             is CarLibrary.PlayRequest.SwitchPlayer -> {
+                app.playback.offline.value = false
                 val config = app.settings.server?.let { app.remote.endpoint(it) } ?: return
                 AppLog.i(TAG, "Android Auto: switching to player ${request.playerId}")
                 app.settings.lastPlayerId = request.playerId
@@ -303,6 +318,7 @@ class PlaybackService : MediaLibraryService() {
                 app.playback.target.value = newTarget
             }
             is CarLibrary.PlayRequest.Library -> {
+                app.playback.offline.value = false
                 val lms = client ?: throw IOException("No player chosen")
                 val id = target?.playerId ?: throw IOException("No player chosen")
                 carLibrary.play(lms, id, request.item)
@@ -310,6 +326,30 @@ class PlaybackService : MediaLibraryService() {
             null -> AppLog.w(TAG, "Android Auto: unknown item $mediaId")
         }
     }
+
+    /** Plays a downloaded playlist, album or track on the phone, from the chosen track on. */
+    private fun playOffline(request: CarLibrary.PlayRequest.Offline) {
+        val items = offlineItems(request) ?: return
+        AppLog.i(TAG, "Android Auto: playing downloaded music offline")
+        app.offlinePlayer.exo.setMediaItems(items.first, items.second, 0)
+        app.offlinePlayer.exo.prepare()
+        app.offlinePlayer.exo.play()
+        app.playback.offline.value = true
+    }
+
+    /** The media items of a downloaded collection, and where to start; null when nothing is on the phone. */
+    private fun offlineItems(request: CarLibrary.PlayRequest.Offline): Pair<List<MediaItem>, Int>? {
+        val catalog = app.offline.catalog.value
+        val c = catalog.collection(request.kind, request.id) ?: return null
+        val tracks = catalog.playable(c)
+        val items = tracks.mapNotNull { app.offlinePlayer.mediaItem(it) }
+        if (items.isEmpty()) return null
+        val start = request.trackId?.let { id -> items.indexOfFirst { it.mediaId == OfflinePlayer.mediaId(id) } }?.coerceAtLeast(0) ?: 0
+        return items to start
+    }
+
+    /** Can the server be reached now? Asked with a short wait, so Auto's browser doesn't hang without it. */
+    private suspend fun online(): Boolean = withTimeoutOrNull(4_000) { browseClient() } != null
 
     private fun <T : Any> library(block: suspend () -> LibraryResult<T>): ListenableFuture<LibraryResult<T>> {
         val future = SettableFuture.create<LibraryResult<T>>()
@@ -349,7 +389,18 @@ class PlaybackService : MediaLibraryService() {
             pageSize: Int,
             params: LibraryParams?,
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = library {
-            if (parentId == CarLibrary.ROOT) return@library LibraryResult.ofItemList(carLibrary.rootChildren(), params)
+            val catalog = app.offline.catalog.value
+            val hasDownloads = catalog.downloadedCount > 0
+            if (parentId == CarLibrary.ROOT) {
+                val online = !hasDownloads || online()
+                return@library LibraryResult.ofItemList(carLibrary.rootChildren(online, hasDownloads), params)
+            }
+            if (parentId == CarLibrary.DOWNLOADS) {
+                return@library LibraryResult.ofItemList(pageOf(carLibrary.downloads(catalog), page, pageSize), params)
+            }
+            if (parentId.startsWith(CarLibrary.DOWNLOADED + ":")) {
+                return@library LibraryResult.ofItemList(pageOf(carLibrary.downloadedTracks(catalog, parentId), page, pageSize), params)
+            }
             val lms = browseClient() ?: return@library LibraryResult.ofItemList(ImmutableList.of(), params)
             val cached = childrenCache[parentId]
             val items = if (page > 0 && cached != null) cached else carLibrary.children(lms, parentId).also { childrenCache[parentId] = it }
@@ -361,7 +412,11 @@ class PlaybackService : MediaLibraryService() {
             browser: MediaSession.ControllerInfo,
             mediaId: String,
         ): ListenableFuture<LibraryResult<MediaItem>> {
-            val item = (listOf(carLibrary.root()) + carLibrary.rootChildren() + childrenCache.values.flatten() + searchCache.values.flatten())
+            val catalog = app.offline.catalog.value
+            val item = (
+                listOf(carLibrary.root()) + carLibrary.rootChildren(hasDownloads = true) + childrenCache.values.flatten() +
+                    searchCache.values.flatten() + carLibrary.downloads(catalog)
+                )
                 .firstOrNull { it.mediaId == mediaId }
             return Futures.immediateFuture(
                 if (item != null) LibraryResult.ofItem(item, null) else LibraryResult.ofError(SessionError.ERROR_BAD_VALUE),
@@ -394,12 +449,65 @@ class PlaybackService : MediaLibraryService() {
             LibraryResult.ofItemList(pageOf(items, page, pageSize), params)
         }
 
-        /** Browse items have no stream URI: the player plays them by media id on LMS. */
+        /**
+         * Browse items have no stream URI: the LMS player plays them by media id on LMS. The offline
+         * player needs its files, so its own items get them back here.
+         */
         override fun onAddMediaItems(
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>,
-        ): ListenableFuture<MutableList<MediaItem>> = Futures.immediateFuture(mediaItems)
+        ): ListenableFuture<MutableList<MediaItem>> {
+            if (mediaSession.player !== app.offlinePlayer.exo) return Futures.immediateFuture(mediaItems)
+            val catalog = app.offline.catalog.value
+            val resolved = mediaItems.flatMap { item ->
+                val trackId = OfflinePlayer.trackId(item.mediaId)
+                val request = carLibrary.parse(item.mediaId) as? CarLibrary.PlayRequest.Offline
+                when {
+                    trackId != null -> listOfNotNull(catalog.tracks[trackId]?.let { app.offlinePlayer.mediaItem(it) })
+                    request != null -> offlineItems(request)?.first.orEmpty()
+                    else -> emptyList()
+                }
+            }
+            return Futures.immediateFuture(resolved.toMutableList())
+        }
+
+        /**
+         * While offline, a downloaded item plays on the phone. Anything from the server (a library
+         * item, a player) hands the controls back to LMS and plays there.
+         */
+        override fun onSetMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>,
+            startIndex: Int,
+            startPositionMs: Long,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val exo = app.offlinePlayer.exo
+            if (mediaSession.player !== exo) {
+                return super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
+            }
+            val chosen = mediaItems.getOrNull(startIndex.coerceAtLeast(0)) ?: mediaItems.firstOrNull()
+            val chosenId = chosen?.mediaId
+            val request = chosenId?.let { carLibrary.parse(it) }
+            if (request is CarLibrary.PlayRequest.Offline && mediaItems.size == 1) {
+                val (items, start) = offlineItems(request)
+                    ?: return Futures.immediateFailedFuture(UnsupportedOperationException("Not downloaded"))
+                return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(items, start, 0))
+            }
+            if (request != null && request !is CarLibrary.PlayRequest.Offline) {
+                scope.launch {
+                    app.playback.offline.value = false
+                    runCatching { playMediaId(chosenId!!) }.onFailure { AppLog.w(TAG, "Android Auto: ${it.message}") }
+                }
+                // Keep the offline queue as it is; the session moves to LMS right after this.
+                val current = (0 until exo.mediaItemCount).map { exo.getMediaItemAt(it) }
+                return Futures.immediateFuture(
+                    MediaSession.MediaItemsWithStartPosition(current, exo.currentMediaItemIndex, exo.currentPosition),
+                )
+            }
+            return super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
+        }
     }
 
     // --- Phone calls -------------------------------------------------------------------------

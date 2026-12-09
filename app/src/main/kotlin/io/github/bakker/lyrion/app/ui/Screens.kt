@@ -502,6 +502,8 @@ fun SettingsScreen(
                 )
             }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            DownloadSettings(state, vm)
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Text(
                 "Phone calls",
                 style = MaterialTheme.typography.titleMedium,

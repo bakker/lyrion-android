@@ -46,6 +46,10 @@ class ArtworkProvider : ContentProvider() {
         if (size != SMALL && size != LARGE) throw FileNotFoundException(uri.toString())
         val context = context ?: throw FileNotFoundException(uri.toString())
         val app = context.applicationContext as LyrionApp
+        // Downloaded music has its covers on the phone: works with no server at all.
+        app.offline.coverFile(id).takeIf { it.exists() }?.let {
+            return ParcelFileDescriptor.open(it, ParcelFileDescriptor.MODE_READ_ONLY)
+        }
         val saved = app.settings.server ?: throw FileNotFoundException("No server")
         // Binder thread: may block. Through the built-in Tailscale when the app goes that way.
         val config = try {

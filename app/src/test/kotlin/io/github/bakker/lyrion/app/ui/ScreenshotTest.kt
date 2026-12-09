@@ -30,6 +30,10 @@ import io.github.bakker.lyrion.core.model.ServerConfig
 import io.github.bakker.lyrion.core.model.ServerStatus
 import io.github.bakker.lyrion.core.model.ShuffleMode
 import io.github.bakker.lyrion.core.model.Track
+import io.github.bakker.lyrion.core.offline.OfflineCatalog
+import io.github.bakker.lyrion.core.offline.OfflineCollection
+import io.github.bakker.lyrion.core.offline.OfflineKind
+import io.github.bakker.lyrion.core.offline.OfflineTrack
 import io.github.bakker.lyrion.core.rpc.LibraryItem
 import io.github.bakker.lyrion.core.rpc.LibraryKind
 import io.github.bakker.lyrion.core.rpc.MusicInfo
@@ -66,6 +70,27 @@ class ScreenshotTest {
     @Test fun browse() = shot("browse") { LibraryContent(playing.copy(screen = Screen.Library), Ui, greenCover) }
 
     @Test fun trackInfo() = shot("track-info") { TrackInfoContent(playing.copy(screen = Screen.TrackInfo), Ui, greenCover) }
+
+    @Test fun downloads() = shot("downloads") {
+        LibraryContent(offlinePlaying.copy(screen = Screen.Library, libraryStack = listOf(LibraryView.Downloads), libraryItems = OfflineUi.collections(catalog)), Ui, greenCover)
+    }
+
+    @Test fun downloadedAlbum() = shot("downloaded-album") {
+        val album = catalog.collections.first { it.kind == OfflineKind.Album }
+        LibraryContent(
+            offlinePlaying.copy(
+                screen = Screen.Library,
+                libraryStack = listOf(LibraryView.Downloads, LibraryView.Downloaded(OfflineKind.Album, OfflineUi.item(catalog, album))),
+                libraryItems = OfflineUi.tracks(catalog, album),
+            ),
+            Ui,
+            greenCover,
+        )
+    }
+
+    @Test fun nowPlayingOffline() = shot("now-playing-offline") { NowPlayingContent(offlinePlaying, Ui, greenCover) }
+
+    @Test fun drawerOffline() = shot("drawer-offline") { NowPlayingContent(offlinePlaying, Ui, greenCover, ShellPreview.Drawer) }
 
     @Test fun nowPlayingLight() = shot("now-playing-light", dark = false) { NowPlayingContent(playing, Ui, greenCover) }
 
@@ -134,6 +159,32 @@ class ScreenshotTest {
             Player("p3", "SqueezeliteSurface", "squeezelite", "SqueezeLite", true, false, false, true, null),
         )
 
+        val offlineTracks = tracks.map {
+            OfflineTrack(it.id!!, it.title, it.artist, it.album, "al${it.album.hashCode()}", it.duration, it.trackNumber?.toIntOrNull(), null, it.coverId, "flc", 900, "${it.id}.flac", 31_000_000)
+        }
+
+        val catalog = OfflineCatalog()
+            .put(
+                OfflineCollection(OfflineKind.Playlist, "pl1", "Train to Brussels", null, "c3", (1..40).map { "p$it" }, 3),
+                (1..40).map { OfflineTrack("p$it", "Track $it") },
+            )
+            .put(OfflineCollection(OfflineKind.Album, "al1", "100 NR1 Hits - vol 1", "Various", "c1", listOf("1", "5"), 2), offlineTracks.filter { it.id in setOf("1", "5") })
+            .put(OfflineCollection(OfflineKind.Album, "al2", "Infected", "The The · 1986", "c6", listOf("6"), 1), offlineTracks.filter { it.id == "6" })
+            .let { c -> (1..12).fold(c) { acc, i -> acc.downloaded("p$i", "p$i.mp3", 9_000_000, 320) } }
+
+        val offlinePlaying by lazy {
+            playing.copy(
+                status = null,
+                selectedPlayerId = OFFLINE_PLAYER_ID,
+                serverUnreachable = true,
+                offline = catalog,
+                playerStatus = status(tracks[0], 0).copy(
+                    playerId = OFFLINE_PLAYER_ID, playerName = "Offline", queueLength = 2, isSynced = false, volumeFixed = true,
+                ),
+                queue = QueuePage(listOf(QueueItem(0, tracks[0]), QueueItem(1, tracks[4])), 2, 0, 436.0),
+            )
+        }
+
         val playing = UiState(
             screen = Screen.NowPlaying,
             server = ServerConfig("192.168.1.10", name = "LYRION"),
@@ -198,5 +249,9 @@ class ScreenshotTest {
         override fun removeFromQueueAt(index: Int) = Unit
         override fun moveQueueItem(from: Int, to: Int) = Unit
         override fun clearWholeQueue() = Unit
+        override fun downloadState(item: LibraryItem): DownloadState = when (item.kind) {
+            LibraryKind.Playlist -> DownloadState.Downloading(12, 40)
+            else -> DownloadState.Done
+        }
     }
 }

@@ -21,4 +21,10 @@ class PlaybackHub {
 
     /** True while the app's screen is visible, so the service can poll less in the background. */
     val appVisible = MutableStateFlow(false)
+
+    /**
+     * True while the offline player (downloaded music, no server) is the chosen player: the media
+     * session, notification and Android Auto then follow it instead of an LMS player.
+     */
+    val offline = MutableStateFlow(false)
 }

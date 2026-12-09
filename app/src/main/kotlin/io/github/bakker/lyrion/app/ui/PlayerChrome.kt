@@ -65,6 +65,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -172,6 +173,14 @@ interface PlayerUi {
     fun removeFromQueueAt(index: Int)
     fun moveQueueItem(from: Int, to: Int)
     fun clearWholeQueue()
+
+    /** Offline: how much of a playlist, album or track is on the phone, and taking it on or off. */
+    fun downloadState(item: LibraryItem): DownloadState = DownloadState.None
+    fun download(item: LibraryItem) = Unit
+    fun removeDownload(item: LibraryItem) = Unit
+
+    /** Try the server again, from the offline player's "not reachable" bar. */
+    fun retryServer() = Unit
 }
 
 /** The playing track's cover and the colours taken from it. */
@@ -295,6 +304,7 @@ fun PlayerShell(
                         },
                         onInfo = { if (state.screen == Screen.TrackInfo) ui.closeTrackInfo() else ui.openTrackInfo() },
                     )
+                    if (state.serverUnreachable) UnreachableBar(state, ui)
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         Column(Modifier.fillMaxSize(), content = content)
                         VolumePanel(state, ui, visible = volumesOpen, onDismiss = { volumesOpen = false })
@@ -337,7 +347,8 @@ private fun PlayerTopBar(state: UiState, onMenu: () -> Unit, onVolume: () -> Uni
             }
         }
         Clock(Modifier.align(Alignment.Center))
-        Row(Modifier.align(Alignment.CenterEnd)) {
+        // The offline player has no LMS volume or track information; the phone's keys set its volume.
+        if (!state.isOffline) Row(Modifier.align(Alignment.CenterEnd)) {
             IconButton(onClick = onVolume) {
                 Icon(
                     if (status?.isMuted == true) PlayerIcons.VolumeOff else PlayerIcons.VolumeUp,
@@ -352,6 +363,26 @@ private fun PlayerTopBar(state: UiState, onMenu: () -> Unit, onVolume: () -> Uni
                 )
             }
         }
+    }
+}
+
+/** Below the top bar while the server is out of reach: what is going on, and a way to try again. */
+@Composable
+private fun UnreachableBar(state: UiState, ui: PlayerUi) {
+    Row(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.95f))
+            .padding(start = 16.dp, end = 4.dp).height(44.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(PlayerIcons.CloudOff, contentDescription = null, modifier = Modifier.size(18.dp))
+        Text(
+            if (state.connecting) "Trying to reach the server…" else "Server not reachable · music on this phone",
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(start = 12.dp),
+        )
+        TextButton(onClick = ui::retryServer, enabled = !state.connecting) { Text("Retry") }
     }
 }
 
@@ -587,6 +618,16 @@ private fun PlayerDrawer(state: UiState, ui: PlayerUi, onClose: () -> Unit) {
                     onPower = { ui.togglePlayerPower(player.id) },
                 )
             }
+            // Downloaded music, played on the phone without the server.
+            if (state.offline.downloadedCount > 0 || state.isOffline) {
+                DrawerPlayerRow(
+                    Player(OFFLINE_PLAYER_ID, OFFLINE_PLAYER_NAME, null, null, true, true, false, false, null),
+                    icon = PlayerIcons.DownloadDone,
+                    selected = state.isOffline,
+                    onClick = { onClose(); ui.openPlayer(OFFLINE_PLAYER_ID) },
+                    onPower = {},
+                )
+            }
         }
         HorizontalDivider()
         Text(
@@ -599,8 +640,10 @@ private fun PlayerDrawer(state: UiState, ui: PlayerUi, onClose: () -> Unit) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             DrawerRow(PlayerIcons.Palette, "Interface") { onClose(); ui.openInterfaceSettings() }
         }
-        if (state.selectedPlayerId != null) DrawerRow(PlayerIcons.Settings, "Player") { onClose(); ui.openPlayerSettings() }
-        DrawerRow(PlayerIcons.Server, "Server") { onClose(); ui.openServerSettings() }
+        if (state.selectedPlayerId != null && !state.isOffline) {
+            DrawerRow(PlayerIcons.Settings, "Player") { onClose(); ui.openPlayerSettings() }
+        }
+        if (state.status != null) DrawerRow(PlayerIcons.Server, "Server") { onClose(); ui.openServerSettings() }
         Spacer(Modifier.height(8.dp))
     }
 }
@@ -651,7 +694,11 @@ private fun AllPlayersMenu(expanded: Boolean, onDismiss: () -> Unit, ui: PlayerU
 }
 
 @Composable
-private fun DrawerPlayerRow(player: Player, isLocal: Boolean, selected: Boolean, onClick: () -> Unit, onPower: () -> Unit) {
+private fun DrawerPlayerRow(player: Player, isLocal: Boolean, selected: Boolean, onClick: () -> Unit, onPower: () -> Unit) =
+    DrawerPlayerRow(player, if (isLocal) PlayerIcons.Smartphone else PlayerIcons.Speaker, selected, onClick, onPower)
+
+@Composable
+private fun DrawerPlayerRow(player: Player, icon: ImageVector, selected: Boolean, onClick: () -> Unit, onPower: () -> Unit) {
     val dim = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
     Row(
         Modifier.padding(horizontal = 8.dp, vertical = 2.dp).fillMaxWidth().height(48.dp)
@@ -662,7 +709,7 @@ private fun DrawerPlayerRow(player: Player, isLocal: Boolean, selected: Boolean,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            if (isLocal) PlayerIcons.Smartphone else PlayerIcons.Speaker,
+            icon,
             contentDescription = null,
             tint = if (player.isConnected) MaterialTheme.colorScheme.onSurface else dim,
             modifier = Modifier.size(22.dp),

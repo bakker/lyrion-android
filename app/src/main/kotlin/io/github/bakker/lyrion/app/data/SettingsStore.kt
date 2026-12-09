@@ -112,6 +112,19 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean(KEY_SIM_DROPS, false)
         set(value) = prefs.edit { putBoolean(KEY_SIM_DROPS, value) }
 
+    /** Download music for offline over mobile data too; by default only on Wi-Fi (unmetered networks). */
+    var downloadOverMobile: Boolean
+        get() = prefs.getBoolean(KEY_DOWNLOAD_MOBILE, false)
+        set(value) = prefs.edit { putBoolean(KEY_DOWNLOAD_MOBILE, value) }
+
+    /**
+     * Download quality: [DownloadQuality.FOLLOW_PLAYER] (the phone player's Bitrate Limiting in LMS,
+     * the default), [DownloadQuality.NO_LIMIT], or a maximum MP3 bitrate in kbps.
+     */
+    var downloadQuality: Int
+        get() = prefs.getInt(KEY_DOWNLOAD_QUALITY, io.github.bakker.lyrion.core.offline.DownloadQuality.FOLLOW_PLAYER)
+        set(value) = prefs.edit { putInt(KEY_DOWNLOAD_QUALITY, value) }
+
     /** The Don't Stop The Music provider last used on a player, so Repeat can switch it back on. */
     fun lastDstmProvider(playerId: String): String? = prefs.getString(KEY_DSTM_PREFIX + playerId, null)
 
@@ -139,5 +152,7 @@ class SettingsStore(context: Context) {
         const val KEY_REMOTE_MODE = "remote_mode"
         const val KEY_TS_SERVER_HOST = "tailscale_server_host"
         const val KEY_TS_CONTROL_URL = "tailscale_control_url"
+        const val KEY_DOWNLOAD_MOBILE = "download_over_mobile"
+        const val KEY_DOWNLOAD_QUALITY = "download_quality"
     }
 }
