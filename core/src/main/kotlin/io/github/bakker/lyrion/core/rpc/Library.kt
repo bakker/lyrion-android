@@ -16,7 +16,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
 /** What a library item is; decides what tapping it opens and how it is played. */
-enum class LibraryKind { Artist, Album, Track, Work }
+enum class LibraryKind { Artist, Album, Track, Work, Playlist }
 
 /** One row in a library list. [artworkId] is a cover/track id for /music/<id>/cover. */
 data class LibraryItem(
@@ -109,6 +109,14 @@ suspend fun LmsClient.workAlbums(work: LibraryItem): LibraryPage {
 suspend fun LmsClient.albumTracks(albumId: String): LibraryPage =
     Library.parseTracks(request(null, "titles", 0, 1000, "album_id:$albumId", "sort:tracknum", "tags:adtcJ"))
 
+/** Saved playlists, as lms-material's My Music > Playlists. */
+suspend fun LmsClient.playlists(): LibraryPage =
+    Library.parsePlaylists(request(null, "playlists", 0, 5000, "tags:u"))
+
+/** The tracks of a saved playlist, in order. */
+suspend fun LmsClient.playlistTracks(playlistId: String): LibraryPage =
+    Library.parseTracks(request(null, "playlists", "tracks", 0, 5000, "playlist_id:$playlistId", "tags:adtcJ"), "playlisttracks_loop")
+
 suspend fun LmsClient.search(term: String, perKind: Int = 30): SearchResults =
     Library.parseSearch(request(null, "search", 0, perKind, "term:$term", "extended:1"))
 
@@ -119,6 +127,7 @@ suspend fun LmsClient.queueItem(playerId: String, item: LibraryItem, action: Que
         LibraryKind.Album -> "album_id"
         LibraryKind.Track -> "track_id"
         LibraryKind.Work -> "work_id"
+        LibraryKind.Playlist -> "playlist_id"
     }
     val params = mutableListOf<Any>("playlistcontrol", "cmd:${action.command}", "$key:${item.id}")
     item.composerId?.let { params += "composer_id:$it" }
@@ -151,8 +160,15 @@ object Library {
         total = r.int("count") ?: 0,
     )
 
-    fun parseTracks(r: JsonObject) = LibraryPage(
-        items = r.loop("titles_loop").mapNotNull { t ->
+    fun parsePlaylists(r: JsonObject) = LibraryPage(
+        items = r.loop("playlists_loop").mapNotNull { p ->
+            LibraryItem(LibraryKind.Playlist, p.str("id") ?: return@mapNotNull null, p.str("playlist") ?: "Unknown playlist")
+        },
+        total = r.int("count") ?: 0,
+    )
+
+    fun parseTracks(r: JsonObject, loop: String = "titles_loop") = LibraryPage(
+        items = r.loop(loop).mapNotNull { t ->
             LibraryItem(
                 kind = LibraryKind.Track,
                 id = t.str("id") ?: return@mapNotNull null,

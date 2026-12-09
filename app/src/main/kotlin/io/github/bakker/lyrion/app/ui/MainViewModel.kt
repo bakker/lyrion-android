@@ -78,6 +78,15 @@ import io.github.bakker.lyrion.core.rpc.rawVolume
 import io.github.bakker.lyrion.core.rpc.MusicInfo
 import io.github.bakker.lyrion.core.rpc.musicInfo
 import io.github.bakker.lyrion.core.model.Track
+import io.github.bakker.lyrion.app.offline.DownloadProgress
+import io.github.bakker.lyrion.app.offline.OfflineSnapshot
+import io.github.bakker.lyrion.core.offline.DownloadQuality
+import io.github.bakker.lyrion.core.offline.OfflineCatalog
+import io.github.bakker.lyrion.core.offline.OfflineKind
+import io.github.bakker.lyrion.core.offline.OfflineTrack
+import io.github.bakker.lyrion.core.offline.offlineKind
+import io.github.bakker.lyrion.core.rpc.playlistTracks
+import io.github.bakker.lyrion.core.rpc.playlists
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import java.io.IOException
@@ -108,6 +117,13 @@ sealed interface LibraryView {
     data class WorkAlbums(val work: LibraryItem) : LibraryView
     data class Tracks(val album: LibraryItem) : LibraryView
     data class Search(val term: String) : LibraryView
+    /** Saved playlists, as lms-material's My Music > Playlists. */
+    data object Playlists : LibraryView
+    data class PlaylistTracks(val playlist: LibraryItem) : LibraryView
+    /** Everything taken offline: playlists, albums and tracks on the phone. */
+    data object Downloads : LibraryView
+    /** One downloaded playlist or album, played from the phone. */
+    data class Downloaded(val kind: OfflineKind, val item: LibraryItem) : LibraryView
 }
 
 data class UiState(
@@ -176,7 +192,20 @@ data class UiState(
     val trackInfoKey: String? = null,
     /** The screen the info page returns to. */
     val trackInfoReturn: Screen = Screen.NowPlaying,
-)
+    /** What is taken offline. */
+    val offline: OfflineCatalog = OfflineCatalog(),
+    val downloadProgress: DownloadProgress? = null,
+    val downloadWaiting: String? = null,
+    val downloadOverMobile: Boolean = false,
+    val downloadQuality: Int = DownloadQuality.FOLLOW_PLAYER,
+    /** The server could not be reached, and the app went to the offline player instead. */
+    val serverUnreachable: Boolean = false,
+) {
+    val isOffline: Boolean get() = selectedPlayerId == OFFLINE_PLAYER_ID
+
+    /** The library is showing the downloads. */
+    val showsDownloads: Boolean get() = libraryStack.any { it == LibraryView.Downloads || it is LibraryView.Downloaded }
+}
 
 enum class RepeatState(val label: String) {
     Off("Repeat: off"),
@@ -211,6 +240,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
             simulatedNetwork = app.settings.simulatedNetwork,
             simulatedDrops = app.settings.simulatedDrops,
             remoteMode = app.remote.mode,
+            downloadOverMobile = app.settings.downloadOverMobile,
+            downloadQuality = app.settings.downloadQuality,
         ),
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -229,9 +260,137 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
 
     init {
         val saved = app.settings.server
+        // No network at all (a train between masts): show the music on the phone at once rather
+        // than after the connection times out. The connection is still tried.
+        if (saved != null && !hasNetwork()) goOfflineIfPossible(saved, "No network connection")
         if (saved != null) connect(saved) else discover()
         // Home Wi-Fi to mobile data and back: in Auto the route may change under a live connection.
         viewModelScope.launch { app.remote.generation.drop(1).collect { reroute() } }
+        viewModelScope.launch {
+            app.offline.catalog.collect { c ->
+                _state.update { it.copy(offline = c) }
+                val view = state.value.libraryStack.lastOrNull()
+                if (state.value.screen == Screen.Library && (view == LibraryView.Downloads || view is LibraryView.Downloaded)) {
+                    loadLibrary(view)
+                }
+            }
+        }
+        viewModelScope.launch { app.offline.progress.collect { p -> _state.update { it.copy(downloadProgress = p) } } }
+        viewModelScope.launch { app.offline.waiting.collect { w -> _state.update { it.copy(downloadWaiting = w) } } }
+        viewModelScope.launch { app.offlinePlayer.state.collect { applyOffline(it) } }
+    }
+
+    // --- Offline player -----------------------------------------------------------------------
+
+    /** Shows the offline player's state the way an LMS player's is shown. */
+    private fun applyOffline(snapshot: OfflineSnapshot) {
+        if (!state.value.isOffline) return
+        val queue = OfflineUi.queue(snapshot)
+        _state.update {
+            it.copy(
+                playerStatus = OfflineUi.status(snapshot),
+                statusAt = snapshot.at,
+                artworkUrl = app.offline.coverUrl(snapshot.current?.coverId),
+                queue = queue,
+            )
+        }
+    }
+
+    /** Opens the offline player: downloaded music, played on the phone without the server. */
+    private fun openOffline() {
+        stopPolling()
+        _state.update {
+            it.copy(
+                screen = if (it.screen in PLAYER_SCREENS && it.selectedPlayerId != null) it.screen else Screen.NowPlaying,
+                selectedPlayerId = OFFLINE_PLAYER_ID,
+                playerStatus = null,
+                artworkUrl = null,
+                queue = null,
+                dstm = null,
+                trackInfo = null,
+                trackInfoKey = null,
+                // Browse shows what is on the phone, unless it already does.
+                libraryStack = if (it.screen == Screen.Library && !it.showsDownloads) listOf(LibraryView.Downloads) else it.libraryStack,
+            )
+        }
+        val reload = state.value.screen == Screen.Library && state.value.libraryStack == listOf(LibraryView.Downloads)
+        val player = app.offlinePlayer
+        player.exo // creates it, with last time's queue
+        app.playback.offline.value = true
+        player.publish()
+        applyOffline(player.state.value)
+        if (reload) loadLibrary(LibraryView.Downloads)
+    }
+
+    /** Runs [block] on the offline player when it is the chosen one; returns false otherwise. */
+    private inline fun offline(block: (io.github.bakker.lyrion.app.offline.OfflinePlayer) -> Unit): Boolean {
+        if (!state.value.isOffline) return false
+        block(app.offlinePlayer)
+        return true
+    }
+
+    /** The downloaded tracks of a playlist, album or track in the library, or null when it isn't on the phone. */
+    private fun downloadedTracks(item: LibraryItem): List<OfflineTrack>? {
+        val c = app.offline.catalog.value
+        val kind = item.offlineKind() ?: return null
+        val collection = c.collection(kind, item.id)
+        if (collection != null) return c.playable(collection).takeIf { it.isNotEmpty() }
+        if (kind == OfflineKind.Track) return c.tracks[item.id]?.takeIf { it.isDownloaded }?.let(::listOf)
+        return null
+    }
+
+    override fun downloadState(item: LibraryItem): DownloadState {
+        val kind = item.offlineKind() ?: return DownloadState.None
+        return OfflineUi.state(state.value.offline, kind, item.id)
+    }
+
+    /** Takes a playlist, album or track offline. */
+    override fun download(item: LibraryItem) {
+        val kind = item.offlineKind() ?: return
+        val lms = client ?: return
+        viewModelScope.launch {
+            try {
+                val n = app.offline.add(lms, kind, item)
+                val how = if (app.settings.downloadOverMobile) "" else " on Wi-Fi"
+                _state.update { it.copy(libraryMessage = "Downloading ${item.title} ($n ${if (n == 1) "track" else "tracks"})$how") }
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Taking offline failed", e)
+                _state.update { it.copy(libraryMessage = "Could not download: ${e.message}") }
+            }
+        }
+    }
+
+    /** Removes a playlist, album or track from the phone. */
+    override fun removeDownload(item: LibraryItem) {
+        val kind = item.offlineKind() ?: return
+        val c = app.offline.catalog.value
+        viewModelScope.launch {
+            if (c.contains(kind, item.id)) {
+                app.offline.remove(kind, item.id)
+                _state.update { it.copy(libraryMessage = "Removed ${item.title} from this phone") }
+            } else if (kind == OfflineKind.Track) {
+                val holders = c.collections.filter { item.id in it.trackIds }.joinToString { it.title }
+                _state.update { it.copy(libraryMessage = "This track is on the phone as part of $holders") }
+            }
+        }
+    }
+
+    fun removeAllDownloads() {
+        viewModelScope.launch {
+            if (state.value.isOffline) app.offlinePlayer.clear()
+            app.offline.removeAll()
+        }
+    }
+
+    fun setDownloadOverMobile(enabled: Boolean) {
+        app.settings.downloadOverMobile = enabled
+        _state.update { it.copy(downloadOverMobile = enabled) }
+        if (app.offline.catalog.value.pending.isNotEmpty()) app.offline.schedule(restart = true)
+    }
+
+    fun setDownloadQuality(value: Int) {
+        app.settings.downloadQuality = value
+        _state.update { it.copy(downloadQuality = value) }
     }
 
     fun discover() {
@@ -286,8 +445,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
                     )
                 }
                 startServerUpdates()
+                _state.update { it.copy(serverUnreachable = false) }
+                // Back in touch with the server: refresh downloaded playlists and finish downloads.
+                if (app.offline.catalog.value.collections.isNotEmpty()) app.offline.schedule()
                 val current = state.value
-                if (current.screen in PLAYER_SCREENS && current.selectedPlayerId != null) {
+                if (current.isOffline) {
+                    // Stay on the offline player until another player is chosen.
+                } else if (current.screen in PLAYER_SCREENS && current.selectedPlayerId != null) {
                     startPolling(current.selectedPlayerId)
                 } else if (last != null && status.players.any { p -> p.id == last && p.isConnected }) {
                     openPlayer(last)
@@ -297,8 +461,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
                 _state.update { it.copy(connecting = false, error = e.message, screen = Screen.Setup) }
             } catch (e: RemoteAccessException) {
                 AppLog.w(TAG, "Built-in Tailscale cannot reach the server", e)
-                _state.update {
-                    it.copy(connecting = false, server = config, error = e.message, screen = Screen.Setup)
+                if (!goOfflineIfPossible(config, e.message)) {
+                    _state.update {
+                        it.copy(connecting = false, server = config, error = e.message, screen = Screen.Setup)
+                    }
                 }
             } catch (e: IOException) {
                 AppLog.w(TAG, "Could not reach server", e)
@@ -309,13 +475,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
                         "Away from home, turn on Remote access (built-in Tailscale) or connect your own VPN."
                     else -> "Check the address, and that the server is running."
                 }
-                _state.update {
-                    it.copy(
-                        connecting = false,
-                        server = config,
-                        error = "Could not reach ${config.host}:${config.port}. $hint",
-                        screen = Screen.Setup,
-                    )
+                val message = "Could not reach ${config.host}:${config.port}. $hint"
+                if (!goOfflineIfPossible(config, message)) {
+                    _state.update { it.copy(connecting = false, server = config, error = message, screen = Screen.Setup) }
                 }
             } catch (e: IllegalArgumentException) {
                 AppLog.w(TAG, "Invalid server address", e)
@@ -328,6 +490,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
 
     fun refresh() {
         state.value.server?.let { connect(it) }
+    }
+
+    override fun retryServer() = refresh()
+
+    private fun hasNetwork(): Boolean {
+        val cm = app.getSystemService(android.net.ConnectivityManager::class.java) ?: return true
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    /**
+     * Without the server, music on the phone can still play: open the offline player instead of
+     * the setup screen, with a bar that says the server can't be reached.
+     */
+    private fun goOfflineIfPossible(config: ServerConfig, message: String?): Boolean {
+        if (app.offline.catalog.value.downloadedCount == 0) return false
+        val already = state.value.isOffline
+        if (!state.value.serverUnreachable) AppLog.i(TAG, "Server not reachable; showing the offline player")
+        stopPolling()
+        serverJob?.cancel()
+        serverJob = null
+        client = null
+        comet = null
+        _state.update {
+            it.copy(
+                connecting = false,
+                server = config,
+                status = null,
+                endpoint = null,
+                serverUnreachable = true,
+                error = message,
+                screen = if (already && it.screen in PLAYER_SCREENS) it.screen else Screen.NowPlaying,
+            )
+        }
+        if (!already) openOffline()
+        return true
     }
 
     /** Opens the server list (discovery and manual address), as in lms-material's Application settings. */
@@ -363,7 +561,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         _state.update {
             it.copy(
                 screen = when {
-                    it.selectedPlayerId != null && pollJob != null -> Screen.NowPlaying
+                    it.selectedPlayerId != null && (pollJob != null || it.isOffline) -> Screen.NowPlaying
                     it.status != null -> Screen.Players
                     else -> Screen.Setup
                 },
@@ -401,6 +599,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
     // --- Now playing ---------------------------------------------------------------------
 
     override fun openPlayer(playerId: String) {
+        if (playerId == OFFLINE_PLAYER_ID) {
+            openOffline()
+            return
+        }
+        app.playback.offline.value = false
         _state.update {
             it.copy(
                 // Switching player in the drawer keeps the current view, as in lms-material.
@@ -494,6 +697,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
     /** The route may have changed (network change, new settings): move the live connections over. */
     private suspend fun reroute() {
         val saved = state.value.server ?: return
+        // On the offline player because the server was out of reach: try again on a new network.
+        if (state.value.serverUnreachable && !state.value.connecting) {
+            connect(saved)
+            return
+        }
         if (state.value.status == null || state.value.connecting) return
         val endpoint = try {
             app.remote.endpoint(saved)
@@ -529,6 +737,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         _state.update {
             it.copy(
                 screen = when {
+                    it.isOffline -> Screen.NowPlaying
                     it.status == null -> Screen.Setup
                     it.selectedPlayerId != null -> Screen.NowPlaying
                     else -> Screen.Players
@@ -613,7 +822,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
     /** Follows the selected player with live (Comet) updates, polling once a second while they are down. */
     private fun startPolling(playerId: String) {
         stopPolling()
-        if (!visible) return
+        if (!visible || playerId == OFFLINE_PLAYER_ID) return
         val cometClient = comet
         pollJob = viewModelScope.launch {
             liveOrPoll(
@@ -703,6 +912,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
 
     /** No shuffle → shuffle by track → shuffle by release → no shuffle. */
     override fun cycleShuffle() {
+        if (offline { it.cycleShuffle() }) return
         val current = state.value.playerStatus?.shuffle ?: return
         val next = when (current) {
             ShuffleMode.Off -> ShuffleMode.Tracks
@@ -714,6 +924,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
 
     /** What the Repeat button shows; Don't Stop The Music counts as a repeat mode. */
     override fun repeatState(s: UiState): RepeatState {
+        if (s.isOffline) {
+            return when (s.playerStatus?.repeat) {
+                RepeatMode.Queue -> RepeatState.Queue
+                RepeatMode.Track -> RepeatState.Track
+                else -> RepeatState.Off
+            }
+        }
         val provider = s.dstm?.second
         return when {
             provider != null && provider != "0" && provider.isNotEmpty() -> RepeatState.DontStopTheMusic
@@ -725,6 +942,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
 
     /** No repeat → repeat queue → Don't Stop The Music (when the plugin is on) → no repeat. */
     override fun cycleRepeat() {
+        if (offline { it.cycleRepeat() }) return
         val s = state.value
         val id = s.selectedPlayerId ?: return
         val dstm = s.dstm
@@ -775,6 +993,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
     // --- Player and server settings -----------------------------------------------------------
 
     override fun openPlayerSettings() {
+        if (state.value.isOffline) return
         _state.update { it.copy(screen = Screen.PlayerSettings, playerSettings = null, settingsMessage = null) }
         viewModelScope.launch { loadPlayerSettings() }
     }
@@ -842,6 +1061,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
     }
 
     private suspend fun loadQueue() {
+        if (state.value.isOffline) {
+            app.offlinePlayer.publish()
+            return
+        }
         val lms = client ?: return
         val id = state.value.selectedPlayerId ?: return
         try {
@@ -869,25 +1092,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         }
     }
 
-    override fun playFromQueue(index: Int) = queueCommand { playQueueIndex(it, index) }
-    override fun removeFromQueueAt(index: Int) = queueCommand { removeFromQueue(it, index) }
-    override fun moveQueueItem(from: Int, to: Int) = queueCommand { moveInQueue(it, from, to) }
-    override fun clearWholeQueue() = queueCommand { clearQueue(it) }
+    override fun playFromQueue(index: Int) {
+        if (!offline { it.playIndex(index) }) queueCommand { playQueueIndex(it, index) }
+    }
+
+    override fun removeFromQueueAt(index: Int) {
+        if (!offline { it.remove(index) }) queueCommand { removeFromQueue(it, index) }
+    }
+
+    override fun moveQueueItem(from: Int, to: Int) {
+        if (!offline { it.move(from, to) }) queueCommand { moveInQueue(it, from, to) }
+    }
+
+    override fun clearWholeQueue() {
+        if (!offline { it.clear() }) queueCommand { clearQueue(it) }
+    }
 
     // --- Library -------------------------------------------------------------------------
 
     /** Browse: back to Home when already there (as lms-material's tab does), else where it was left. */
     override fun openLibrary() {
         val s = state.value
-        val reset = s.screen == Screen.Library || s.libraryStack.isEmpty()
+        // Offline, Browse shows what is on the phone.
+        val home = if (s.isOffline || client == null) LibraryView.Downloads else LibraryView.Home
+        val reset = s.screen == Screen.Library || s.libraryStack.isEmpty() || (home == LibraryView.Downloads && s.libraryStack.first() != home)
         _state.update {
             it.copy(
                 screen = Screen.Library,
-                libraryStack = if (reset) listOf(LibraryView.Home) else it.libraryStack,
+                libraryStack = if (reset) listOf(home) else it.libraryStack,
                 libraryMessage = null,
             )
         }
-        if (reset || s.newMusic == null) loadLibrary(LibraryView.Home)
+        if (reset || s.newMusic == null) loadLibrary(if (reset) home else s.libraryStack.last())
     }
 
     override fun libraryOpen(view: LibraryView) {
@@ -899,12 +1135,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
 
     override fun showNowPlaying() {
         if (state.value.selectedPlayerId == null) return
+        if (state.value.isOffline) app.offlinePlayer.publish()
         _state.update { it.copy(screen = Screen.NowPlaying) }
     }
 
     override fun openServerSettings() = openWebSettings(null)
 
     override fun trackCoverUrl(track: Track, size: Int): String? {
+        app.offline.coverUrl(track.coverId)?.let { return it }
         val cfg = state.value.endpoint ?: return null
         return PlayerControl.trackArtworkUrl(cfg, track, size)
     }
@@ -913,6 +1151,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
 
     /** Reads the volume of every connected player for the volume panel. */
     override fun openVolumes() {
+        if (state.value.isOffline) {
+            _state.update { it.copy(volumes = emptyList()) }
+            return
+        }
         val lms = client ?: return
         val players = state.value.status?.players.orEmpty().filter { it.isConnected }
         _state.update { it.copy(volumes = it.volumes?.takeIf { v -> v.size == players.size }) }
@@ -961,6 +1203,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
     // --- Track info (Music and Artist Information plugin) ----------------------------------------
 
     override fun openTrackInfo() {
+        if (state.value.isOffline) return
         _state.update {
             it.copy(screen = Screen.TrackInfo, trackInfoReturn = if (it.screen == Screen.TrackInfo) it.trackInfoReturn else it.screen)
         }
@@ -1002,14 +1245,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
     }
 
     /** Opens an artist, album or work; plays a track. */
-    override fun libraryTap(item: LibraryItem) = when (item.kind) {
-        LibraryKind.Artist -> libraryOpen(LibraryView.Albums(item.id, item.title))
-        LibraryKind.Work -> libraryOpen(LibraryView.WorkAlbums(item))
-        LibraryKind.Album -> libraryOpen(LibraryView.Tracks(item))
-        LibraryKind.Track -> queueLibraryItem(item, QueueAction.Play)
+    override fun libraryTap(item: LibraryItem) {
+        val view = state.value.libraryStack.lastOrNull()
+        when {
+            view == LibraryView.Downloads && item.kind != LibraryKind.Track -> {
+                val kind = item.offlineKind() ?: return
+                libraryOpen(LibraryView.Downloaded(kind, item))
+            }
+            // On the offline player (or without the server), a downloaded track plays on the phone.
+            view is LibraryView.Downloaded && item.kind == LibraryKind.Track && (state.value.isOffline || client == null) ->
+                playDownloaded(view, item)
+            item.kind == LibraryKind.Artist -> libraryOpen(LibraryView.Albums(item.id, item.title))
+            item.kind == LibraryKind.Work -> libraryOpen(LibraryView.WorkAlbums(item))
+            item.kind == LibraryKind.Album -> libraryOpen(LibraryView.Tracks(item))
+            item.kind == LibraryKind.Playlist -> libraryOpen(LibraryView.PlaylistTracks(item))
+            else -> queueLibraryItem(item, QueueAction.Play)
+        }
+    }
+
+    /** A track tapped in a downloaded playlist or album: the whole list plays offline, from that track. */
+    private fun playDownloaded(view: LibraryView.Downloaded, track: LibraryItem) {
+        val c = app.offline.catalog.value
+        val collection = c.collection(view.kind, view.item.id) ?: return
+        val tracks = c.playable(collection)
+        if (!state.value.isOffline) openOffline()
+        app.offlinePlayer.play(tracks, tracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0))
+        _state.update { it.copy(libraryMessage = "Playing ${track.title} on this phone") }
     }
 
     override fun queueLibraryItem(item: LibraryItem, action: QueueAction) {
+        if (state.value.isOffline || client == null) {
+            val tracks = downloadedTracks(item)
+            if (tracks == null) {
+                _state.update { it.copy(libraryMessage = "${item.title} is not on this phone") }
+                return
+            }
+            if (!state.value.isOffline) openOffline()
+            when (action) {
+                QueueAction.Play -> app.offlinePlayer.play(tracks)
+                QueueAction.Add -> app.offlinePlayer.add(tracks)
+                QueueAction.PlayNext -> app.offlinePlayer.playNext(tracks)
+            }
+            val msg = when (action) {
+                QueueAction.Play -> "Playing ${item.title} on this phone"
+                QueueAction.Add -> "Added ${item.title} to the queue"
+                QueueAction.PlayNext -> "${item.title} plays next"
+            }
+            _state.update { it.copy(libraryMessage = msg) }
+            return
+        }
         val lms = client ?: return
         val id = state.value.selectedPlayerId ?: return
         viewModelScope.launch {
@@ -1030,6 +1314,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
     }
 
     private fun loadLibrary(view: LibraryView) {
+        when (view) {
+            LibraryView.Downloads -> {
+                _state.update { it.copy(libraryItems = OfflineUi.collections(app.offline.catalog.value)) }
+                return
+            }
+            is LibraryView.Downloaded -> {
+                val c = app.offline.catalog.value
+                val items = c.collection(view.kind, view.item.id)?.let { OfflineUi.tracks(c, it) }.orEmpty()
+                _state.update { it.copy(libraryItems = items) }
+                return
+            }
+            else -> Unit
+        }
         val lms = client ?: return
         viewModelScope.launch {
             try {
@@ -1041,6 +1338,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
                     is LibraryView.Albums -> _state.update { it.copy(libraryItems = lms.albums(view.artistId).items) }
                     is LibraryView.Tracks -> _state.update { it.copy(libraryItems = lms.albumTracks(view.album.id).items) }
                     is LibraryView.Search -> _state.update { it.copy(searchResults = lms.search(view.term)) }
+                    LibraryView.Playlists -> _state.update { it.copy(libraryItems = lms.playlists().items) }
+                    is LibraryView.PlaylistTracks -> _state.update { it.copy(libraryItems = lms.playlistTracks(view.playlist.id).items) }
+                    LibraryView.Downloads, is LibraryView.Downloaded -> Unit
                 }
             } catch (e: IOException) {
                 AppLog.w(TAG, "Library request failed", e)
@@ -1050,19 +1350,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
     }
 
     override fun coverUrl(item: LibraryItem, size: Int): String? {
+        app.offline.coverUrl(item.artworkId)?.let { return it }
         val cfg = state.value.endpoint ?: return null
         val art = item.artworkId ?: return null
         return io.github.bakker.lyrion.core.rpc.Library.coverUrl(cfg, art, size)
     }
 
     override fun togglePlay() {
+        if (offline { it.togglePlay() }) return
         val mode = state.value.playerStatus?.mode ?: return
         command { playPause(it, mode) }
     }
 
-    override fun skipNext() = command { next(it) }
-    override fun skipPrevious() = command { previous(it) }
-    override fun seekTo(seconds: Double) = command { seek(it, seconds) }
+    override fun skipNext() {
+        if (!offline { it.next() }) command { next(it) }
+    }
+
+    override fun skipPrevious() {
+        if (!offline { it.previous() }) command { previous(it) }
+    }
+
+    override fun seekTo(seconds: Double) {
+        if (!offline { it.seekTo(seconds) }) command { seek(it, seconds) }
+    }
     fun changeVolume(volume: Int) = command { setVolume(it, volume) }
     fun toggleMute() {
         val muted = state.value.playerStatus?.isMuted ?: return

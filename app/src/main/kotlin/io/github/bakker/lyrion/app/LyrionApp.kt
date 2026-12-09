@@ -8,6 +8,8 @@
 
 package io.github.bakker.lyrion.app
 
+import io.github.bakker.lyrion.app.offline.OfflinePlayer
+import io.github.bakker.lyrion.app.offline.OfflineStore
 import android.app.Application
 import android.util.Log
 import io.github.bakker.lyrion.app.data.SettingsStore
@@ -64,6 +66,12 @@ class LyrionApp : Application() {
     /** Direct or through the built-in Tailscale: the address every connection to the server uses. */
     lateinit var remote: RemoteAccess
         private set
+
+    /** Music taken offline, and the player that plays it without the server. */
+    lateinit var offline: OfflineStore
+        private set
+    lateinit var offlinePlayer: OfflinePlayer
+        private set
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     override fun onCreate() {
@@ -73,6 +81,11 @@ class LyrionApp : Application() {
         crashStore = CrashStore(filesDir.resolve("crash")).also { it.install(AppLog.buffer) }
         AppLog.i("App", "Started ${BuildConfig.VERSION_NAME} (${BuildConfig.BUILD_TYPE})")
         remote = RemoteAccess(this, settings)
+        offline = OfflineStore(this, settings)
+        offlinePlayer = OfflinePlayer(this, offline)
+        // Downloads that were waiting when the app last stopped carry on.
+        if (offline.catalog.value.pending.isNotEmpty()) offline.schedule()
+        appScope.launch { offline.catalog.collect { offlinePlayer.dropMissing() } }
         // Android Auto connects or disconnects: switch the phone's own player on or off.
         CarPower(this, appScope).start()
         // When the route changes (home Wi-Fi to mobile data in Auto), notification and car

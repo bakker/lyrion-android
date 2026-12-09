@@ -48,6 +48,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
@@ -93,7 +96,12 @@ fun LibraryContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
         is LibraryView.WorkAlbums -> view.work.title
         is LibraryView.Tracks -> view.album.title
         is LibraryView.Search -> "\"${view.term}\""
+        LibraryView.Playlists -> "Playlists"
+        is LibraryView.PlaylistTracks -> view.playlist.title
+        LibraryView.Downloads -> "On this phone"
+        is LibraryView.Downloaded -> view.item.title
     }
+    val home = state.libraryStack.firstOrNull() ?: LibraryView.Home
     var searching by rememberSaveable { mutableStateOf(false) }
     PlayerShell(
         state,
@@ -101,7 +109,7 @@ fun LibraryContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
         cover,
         bottomBar = { MiniPlayer(state, ui, cover, PlayerIcons.QueueMusic, "Queue", ui::openQueue) },
     ) {
-        SubToolbar(title, onBack = if (view == LibraryView.Home) null else ui::libraryBack) {
+        SubToolbar(title, onBack = if (state.libraryStack.size <= 1) null else ui::libraryBack) {
             if (view == LibraryView.Category(BrowseCategory.RandomReleases)) {
                 IconButton(onClick = ui::libraryRefresh) { Icon(PlayerIcons.Dice, contentDescription = "New random releases") }
             }
@@ -113,9 +121,10 @@ fun LibraryContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
                 is LibraryView.Search -> SearchResultsList(state, ui)
                 is LibraryView.Category -> if (view.category.showsAlbums) AlbumGrid(state, ui) else ItemList(state, ui, view)
                 is LibraryView.Albums, is LibraryView.WorkAlbums -> AlbumGrid(state, ui, view)
+                LibraryView.Downloads -> DownloadsList(state, ui)
                 else -> ItemList(state, ui, view)
             }
-            if (view == LibraryView.Home || view == LibraryView.MyMusic) {
+            if ((view == LibraryView.Home || view == LibraryView.MyMusic) && home == LibraryView.Home) {
                 FloatingActionButton(
                     onClick = { searching = true },
                     containerColor = LocalChrome.current.accent,
@@ -189,6 +198,12 @@ private fun LibraryHome(state: UiState, ui: PlayerUi) {
                 ui.libraryOpen(LibraryView.Category(BrowseCategory.NewMusic))
             }
         }
+        if (state.offline.collections.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                ExploreTile(PlayerIcons.DownloadDone, "On this phone", Modifier.weight(1f)) { ui.libraryOpen(LibraryView.Downloads) }
+                Spacer(Modifier.weight(2f))
+            }
+        }
         Spacer(Modifier.height(88.dp))
     }
 }
@@ -233,6 +248,7 @@ private fun AlbumCard(item: LibraryItem, ui: PlayerUi) {
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("Play") }, onClick = { menu = false; ui.queueLibraryItem(item, QueueAction.Play) })
                     DropdownMenuItem(text = { Text("Add to queue") }, onClick = { menu = false; ui.queueLibraryItem(item, QueueAction.Add) })
+                    DownloadMenuItems(item, ui) { menu = false }
                 }
             }
         }
@@ -270,6 +286,16 @@ private fun ExploreTile(icon: ImageVector, label: String, modifier: Modifier, on
 @Composable
 private fun MyMusic(ui: PlayerUi) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        Text(
+            "Playlists",
+            style = MaterialTheme.typography.titleMedium,
+            color = LocalChrome.current.accent,
+            modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
+        )
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+            SymbolTile("\uD83C\uDFB6", "Playlists", Modifier.weight(1f)) { ui.libraryOpen(LibraryView.Playlists) }
+            Spacer(Modifier.weight(2f))
+        }
         BrowseCategory.Section.entries.forEach { section ->
             Text(
                 section.title,
@@ -291,7 +317,11 @@ private fun MyMusic(ui: PlayerUi) {
 }
 
 @Composable
-private fun CategoryTile(category: BrowseCategory, modifier: Modifier, onClick: () -> Unit) {
+private fun CategoryTile(category: BrowseCategory, modifier: Modifier, onClick: () -> Unit) =
+    SymbolTile(category.symbol, category.title, modifier, onClick)
+
+@Composable
+private fun SymbolTile(symbol: String, title: String, modifier: Modifier, onClick: () -> Unit) {
     Column(
         modifier.clip(MaterialTheme.shapes.medium).clickable(onClick = onClick).padding(vertical = 12.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -300,10 +330,10 @@ private fun CategoryTile(category: BrowseCategory, modifier: Modifier, onClick: 
             Modifier.size(64.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer),
             contentAlignment = Alignment.Center,
         ) {
-            Text(category.symbol, fontSize = 30.sp)
+            Text(symbol, fontSize = 30.sp)
         }
         Text(
-            category.title,
+            title,
             style = MaterialTheme.typography.bodyMedium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -380,9 +410,11 @@ private fun AlbumTile(item: LibraryItem, ui: PlayerUi) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Row {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { ui.queueLibraryItem(item, QueueAction.Play) }) { Text("Play") }
             TextButton(onClick = { ui.queueLibraryItem(item, QueueAction.Add) }) { Text("Add") }
+            Spacer(Modifier.weight(1f))
+            DownloadButton(item, ui)
         }
     }
 }
@@ -395,12 +427,25 @@ private fun ItemList(state: UiState, ui: PlayerUi, view: LibraryView) {
         return
     }
     LazyColumn(Modifier.fillMaxSize()) {
-        if (view is LibraryView.Tracks) {
+        val header = when (view) {
+            is LibraryView.Tracks -> view.album to "Play album"
+            is LibraryView.PlaylistTracks -> view.playlist to "Play playlist"
+            is LibraryView.Downloaded -> view.item to "Play all"
+            else -> null
+        }
+        if (header != null) {
             item {
-                Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(onClick = { ui.queueLibraryItem(view.album, QueueAction.Play) }) { Text("Play album") }
-                    OutlinedButton(onClick = { ui.queueLibraryItem(view.album, QueueAction.Add) }) { Text("Add to queue") }
+                Row(
+                    Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Button(onClick = { ui.queueLibraryItem(header.first, QueueAction.Play) }) { Text(header.second) }
+                    OutlinedButton(onClick = { ui.queueLibraryItem(header.first, QueueAction.Add) }) { Text("Add to queue") }
+                    Spacer(Modifier.weight(1f))
+                    DownloadButton(header.first, ui)
                 }
+                DownloadStatusLine(ui.downloadState(header.first), state)
             }
         }
         if (items.isEmpty()) item { Text("Nothing here.", Modifier.padding(16.dp)) }
@@ -466,6 +511,9 @@ private fun LibraryRow(item: LibraryItem, ui: PlayerUi) {
                     TextButton(onClick = { ui.queueLibraryItem(item, QueueAction.Play) }) { Text("Play") }
                 }
                 TextButton(onClick = { ui.queueLibraryItem(item, QueueAction.Add) }) { Text("Add") }
+                if (item.kind == LibraryKind.Track || item.kind == LibraryKind.Playlist || item.kind == LibraryKind.Album) {
+                    DownloadButton(item, ui)
+                }
             }
         },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -480,5 +528,128 @@ private fun Thumb(url: String?, authHeader: String?) = Cover(url, authHeader, Mo
 private fun Cover(url: String?, authHeader: String?, modifier: Modifier) {
     Box(modifier.clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.surfaceVariant)) {
         CoverImage(url, authHeader, Modifier.fillMaxSize())
+    }
+}
+
+// --- Offline (downloads) ---------------------------------------------------------------------
+
+/**
+ * Downloaded playlists, albums and tracks. Tapping a playlist or album opens it; the Play and Add
+ * buttons play it on the chosen player (on the phone when that is the offline player).
+ */
+@Composable
+private fun DownloadsList(state: UiState, ui: PlayerUi) {
+    val items = state.libraryItems
+    if (items == null) {
+        Text("Loading…", Modifier.padding(16.dp))
+        return
+    }
+    LazyColumn(Modifier.fillMaxSize()) {
+        item { DownloadSummary(state) }
+        if (items.isEmpty()) {
+            item {
+                Text(
+                    "Nothing is on this phone yet. Choose Download in the menu of a playlist, album or track.",
+                    Modifier.padding(16.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        libraryRows(items, ui)
+        item { Spacer(Modifier.height(88.dp)) }
+    }
+}
+
+/** "1,204 tracks · 8.3 GB", and what the downloader is doing. */
+@Composable
+private fun DownloadSummary(state: UiState) {
+    val c = state.offline
+    if (c.collections.isEmpty()) return
+    val lines = listOfNotNull(
+        "${c.downloadedCount} ${if (c.downloadedCount == 1) "track" else "tracks"} · ${OfflineUi.formatBytes(c.downloadedBytes)}",
+        downloadActivity(state),
+    )
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        lines.forEach {
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** What the downloader is doing, or why it waits; null when everything is on the phone. */
+fun downloadActivity(state: UiState): String? {
+    val pending = state.offline.pending.size
+    if (pending == 0) return null
+    val p = state.downloadProgress
+    return when {
+        p != null -> {
+            val pct = p.total?.takeIf { it > 0 }?.let { " (${(p.bytes * 100 / it).toInt()} %)" }.orEmpty()
+            "Downloading ${p.title}$pct · ${p.remaining} to go"
+        }
+        state.downloadWaiting != null -> "${state.downloadWaiting} · $pending to go"
+        else -> "$pending to download"
+    }
+}
+
+@Composable
+private fun DownloadStatusLine(download: DownloadState, state: UiState) {
+    val text = when (download) {
+        DownloadState.None -> return
+        DownloadState.Done -> "On this phone"
+        is DownloadState.Downloading -> "${download.done} of ${download.total} on this phone" +
+            (downloadActivity(state)?.let { " · $it" }.orEmpty())
+    }
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 2,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+    )
+}
+
+/**
+ * The download button of a playlist, album or track: an arrow when it isn't on the phone, a tick
+ * when it is (in the accent colour), and a ring while it downloads. It opens Download / Remove.
+ */
+@Composable
+private fun DownloadButton(item: LibraryItem, ui: PlayerUi) {
+    var menu by remember { mutableStateOf(false) }
+    val download = ui.downloadState(item)
+    val accent = LocalChrome.current.accent
+    Box {
+        IconButton(onClick = { menu = true }) {
+            when (download) {
+                DownloadState.None -> Icon(PlayerIcons.Download, contentDescription = "Download ${item.title}")
+                DownloadState.Done -> Icon(PlayerIcons.DownloadDone, contentDescription = "${item.title} is on this phone", tint = accent)
+                is DownloadState.Downloading -> CircularProgressIndicator(
+                    progress = { if (download.total > 0) download.done.toFloat() / download.total else 0f },
+                    color = accent,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(20.dp).semantics { contentDescription = "Downloading ${item.title}" },
+                )
+            }
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DownloadMenuItems(item, ui) { menu = false }
+        }
+    }
+}
+
+/** "Download" or "Remove download", for a menu of a playlist, album or track. */
+@Composable
+private fun DownloadMenuItems(item: LibraryItem, ui: PlayerUi, close: () -> Unit) {
+    if (item.kind != LibraryKind.Track && item.kind != LibraryKind.Album && item.kind != LibraryKind.Playlist) return
+    when (ui.downloadState(item)) {
+        DownloadState.None -> DropdownMenuItem(
+            text = { Text("Download") },
+            leadingIcon = { Icon(PlayerIcons.Download, contentDescription = null) },
+            onClick = { close(); ui.download(item) },
+        )
+        else -> DropdownMenuItem(
+            text = { Text("Remove download") },
+            leadingIcon = { Icon(PlayerIcons.PlaylistRemove, contentDescription = null) },
+            onClick = { close(); ui.removeDownload(item) },
+        )
     }
 }

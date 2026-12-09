@@ -16,6 +16,8 @@
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <!-- Local player: keep Wi-Fi and the CPU awake while streaming with the screen off. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Offline: downloads run as a foreground job, so a long playlist isn't cut off after a few minutes. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <!-- Android Auto's car connection state, to switch the local player off when the car disconnects. -->
     <queries>
@@ -64,6 +66,12 @@
         <meta-data
             android:name="com.google.android.gms.car.application"
             android:resource="@xml/automotive_app_desc" />
+
+        <!-- WorkManager's foreground service, used by the offline downloads. -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
 
         <service
             android:name=".localplayer.LocalPlaybackService"
