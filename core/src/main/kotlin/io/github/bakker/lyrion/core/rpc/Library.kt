@@ -29,7 +29,52 @@ data class LibraryItem(
     val trackNumber: Int? = null,
     /** For a work: the composer, which LMS needs with the work id to list its albums. */
     val composerId: String? = null,
-)
+    /** The online service an album or track comes from (the part of its extid before ':', e.g. "spotify"). */
+    val service: String? = null,
+    /** For an album: its number of discs, and of works/groupings/performances (see [grouping]). */
+    val discCount: Int? = null,
+    val groupCount: Int? = null,
+    /** False when a work or grouping comes back after another one on the album. */
+    val contiguousGroups: Boolean = true,
+    /** Listed as one of the albums of a work. */
+    val ofWork: Boolean = false,
+) {
+    /** lms-material's badge for this album; [groupDiscs] is LMS's "group discs" preference ([LmsClient.groupDiscs]). */
+    fun grouping(groupDiscs: Boolean): AlbumGrouping =
+        if (kind != LibraryKind.Album) AlbumGrouping.None
+        else AlbumGrouping.of(discCount, groupCount, contiguousGroups, groupDiscs, ofWork)
+}
+
+/**
+ * lms-material's album badge (its albumGroupingType in js/utils.js): albums whose tracks fall into
+ * several works/groupings, as classical albums often do, or that span several discs.
+ */
+enum class AlbumGrouping {
+    None,
+
+    /** More than one work, grouping or performance, each in one stretch (lms-material's group-multi). */
+    Groups,
+
+    /** More than one disc, when LMS groups discs into one album (lms-material's album-multi). */
+    Discs,
+    ;
+
+    companion object {
+        /** [inWork]: the albums of one work, which lms-material always shows as grouped. */
+        fun of(discCount: Int?, groupCount: Int?, contiguousGroups: Boolean, groupDiscs: Boolean, inWork: Boolean = false): AlbumGrouping {
+            val multiDisc = groupDiscs && (discCount ?: 0) > 1
+            val multiGroup = inWork || ((groupCount ?: 0) > 1 && contiguousGroups)
+            return when {
+                multiGroup -> Groups
+                multiDisc -> Discs
+                else -> None
+            }
+        }
+    }
+}
+
+/** What lms-material asks for per album: q disc count, 2 group count, E external (service) id. */
+internal const val ALBUM_TAGS = "tags:alyjq2E"
 
 data class LibraryPage(val items: List<LibraryItem>, val total: Int)
 
@@ -77,7 +122,7 @@ suspend fun LmsClient.artists(start: Int = 0, count: Int = 5000): LibraryPage =
 
 /** Albums, optionally only those of [artistId], sorted by artist then year for an artist, by name otherwise. */
 suspend fun LmsClient.albums(artistId: String? = null, start: Int = 0, count: Int = 5000): LibraryPage {
-    val params = mutableListOf<Any>("albums", start, count, "tags:alyj")
+    val params = mutableListOf<Any>("albums", start, count, ALBUM_TAGS)
     if (artistId != null) {
         params += "artist_id:$artistId"
         params += "sort:yearalbum"
@@ -93,7 +138,7 @@ suspend fun LmsClient.browse(category: BrowseCategory, count: Int = category.cou
     val params = mutableListOf<Any>(name, 0, count)
     params.addAll(category.command.drop(1))
     return when (name) {
-        "albums" -> Library.parseAlbums(request(null, *(params + "tags:alyj").toTypedArray()))
+        "albums" -> Library.parseAlbums(request(null, *(params + ALBUM_TAGS).toTypedArray()))
         "works" -> Library.parseWorks(request(null, *params.toTypedArray()))
         else -> Library.parseArtists(request(null, *params.toTypedArray()))
     }
@@ -101,9 +146,9 @@ suspend fun LmsClient.browse(category: BrowseCategory, count: Int = category.cou
 
 /** The albums a work is on. */
 suspend fun LmsClient.workAlbums(work: LibraryItem): LibraryPage {
-    val params = mutableListOf<Any>("albums", 0, 1000, "tags:alyj", "work_id:${work.id}", "sort:yearalbum")
+    val params = mutableListOf<Any>("albums", 0, 1000, ALBUM_TAGS, "work_id:${work.id}", "sort:yearalbum")
     work.composerId?.let { params += "composer_id:$it" }
-    return Library.parseAlbums(request(null, *params.toTypedArray()))
+    return Library.parseAlbums(request(null, *params.toTypedArray()), ofWork = true)
 }
 
 suspend fun LmsClient.albumTracks(albumId: String): LibraryPage =
@@ -115,7 +160,14 @@ suspend fun LmsClient.playlists(): LibraryPage =
 
 /** The tracks of a saved playlist, in order. */
 suspend fun LmsClient.playlistTracks(playlistId: String): LibraryPage =
-    Library.parseTracks(request(null, "playlists", "tracks", 0, 5000, "playlist_id:$playlistId", "tags:adtcJ"), "playlisttracks_loop")
+    Library.parseTracks(request(null, "playlists", "tracks", 0, 5000, "playlist_id:$playlistId", "tags:adtcJE"), "playlisttracks_loop")
+
+/**
+ * LMS's "group discs" preference: only then are a multi-disc album's discs one album, and only
+ * then does lms-material badge it as multi-disc.
+ */
+suspend fun LmsClient.groupDiscs(): Boolean =
+    (request(null, "pref", "groupdiscs", "?")["_p2"] as? JsonPrimitive)?.contentOrNull == "1"
 
 suspend fun LmsClient.search(term: String, perKind: Int = 30): SearchResults =
     Library.parseSearch(request(null, "search", 0, perKind, "term:$term", "extended:1"))
@@ -146,7 +198,7 @@ object Library {
         total = r.int("count") ?: 0,
     )
 
-    fun parseAlbums(r: JsonObject) = LibraryPage(
+    fun parseAlbums(r: JsonObject, ofWork: Boolean = false) = LibraryPage(
         items = r.loop("albums_loop").mapNotNull { a ->
             val year = a.str("year")?.takeIf { it != "0" && it.isNotBlank() }
             LibraryItem(
@@ -155,6 +207,11 @@ object Library {
                 title = a.str("album") ?: "Unknown album",
                 subtitle = listOfNotNull(a.str("artist"), year).joinToString(" · ").ifBlank { null },
                 artworkId = a.str("artwork_track_id"),
+                service = service(a.str("extid")),
+                discCount = a.int("disccount"),
+                groupCount = a.int("group_count"),
+                contiguousGroups = a.str("contiguous_groups") != "0",
+                ofWork = ofWork,
             )
         },
         total = r.int("count") ?: 0,
@@ -177,6 +234,7 @@ object Library {
                 artworkId = t.str("coverid") ?: t.str("artwork_track_id"),
                 duration = t.str("duration")?.toDoubleOrNull(),
                 trackNumber = t.str("tracknum")?.toIntOrNull(),
+                service = service(t.str("extid")),
             )
         },
         total = r.int("count") ?: 0,
@@ -219,6 +277,9 @@ object Library {
             )
         },
     )
+
+    /** "spotify:album:xyz" -> "spotify", as lms-material's getEmblem reads an extid. */
+    fun service(extid: String?): String? = extid?.substringBefore(':')?.takeIf { it.isNotBlank() }
 
     private fun JsonObject.loop(key: String): List<JsonObject> =
         (this[key] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }

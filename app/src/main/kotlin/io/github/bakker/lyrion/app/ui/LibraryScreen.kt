@@ -184,7 +184,7 @@ private fun LibraryHome(state: UiState, ui: PlayerUi) {
             newMusic == null -> Text("Loading…", Modifier.padding(16.dp))
             newMusic.isEmpty() -> Text("Nothing new.", Modifier.padding(16.dp))
             else -> LazyRow(contentPadding = PaddingValues(horizontal = 8.dp)) {
-                items(newMusic, key = { it.id }) { AlbumCard(it, ui) }
+                items(newMusic, key = { it.id }) { AlbumCard(it, ui, state.groupDiscs == true) }
             }
         }
         HomeSection(PlayerIcons.MusicNote, "Explore")
@@ -226,11 +226,12 @@ private fun HomeSection(icon: ImageVector, title: String, action: @Composable ()
 }
 
 @Composable
-private fun AlbumCard(item: LibraryItem, ui: PlayerUi) {
+private fun AlbumCard(item: LibraryItem, ui: PlayerUi, groupDiscs: Boolean) {
     var menu by remember { mutableStateOf(false) }
     Column(Modifier.width(144.dp).padding(6.dp).clip(MaterialTheme.shapes.small).clickable { ui.libraryTap(item) }) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
             CoverImage(ui.coverUrl(item, 300), ui.artworkAuthHeader(), Modifier.fillMaxSize())
+            CoverBadges(item, groupDiscs)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -365,14 +366,17 @@ private fun AlbumGrid(state: UiState, ui: PlayerUi, view: LibraryView? = null) {
         if (items.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) { Text("Nothing here.", Modifier.padding(8.dp)) }
         }
-        items(items, key = { "${it.kind}-${it.id}" }) { item -> AlbumTile(item, ui) }
+        items(items, key = { "${it.kind}-${it.id}" }) { item -> AlbumTile(item, ui, state.groupDiscs == true) }
     }
 }
 
 @Composable
-private fun AlbumTile(item: LibraryItem, ui: PlayerUi) {
+private fun AlbumTile(item: LibraryItem, ui: PlayerUi, groupDiscs: Boolean) {
     Column(Modifier.padding(6.dp).clip(MaterialTheme.shapes.small).clickable { ui.libraryTap(item) }) {
-        Cover(ui.coverUrl(item, 300), ui.artworkAuthHeader(), Modifier.fillMaxWidth().aspectRatio(1f))
+        Box {
+            Cover(ui.coverUrl(item, 300), ui.artworkAuthHeader(), Modifier.fillMaxWidth().aspectRatio(1f))
+            CoverBadges(item, groupDiscs)
+        }
         Text(
             item.title,
             style = MaterialTheme.typography.bodyMedium,
@@ -476,7 +480,12 @@ private fun LibraryRow(item: LibraryItem, ui: PlayerUi) {
     val leading: (@Composable () -> Unit)? = if (item.kind == LibraryKind.Artist) {
         null
     } else {
-        { Thumb(ui.coverUrl(item), ui.artworkAuthHeader()) }
+        {
+            Box {
+                Thumb(ui.coverUrl(item), ui.artworkAuthHeader())
+                ListEmblem(item)
+            }
+        }
     }
     ListItem(
         headlineContent = { Text(prefix + item.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },

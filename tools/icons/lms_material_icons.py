@@ -55,6 +55,21 @@ ICONS = {
     "UiSettings": ("svg", "ui-settings"),
     "PlayerSettings": ("svg", "player-settings"),
     "ServerSettings": ("svg", "server-settings"),
+    # Cover badges: multi-disc and grouped (e.g. classical works) albums, top left (js/browse-page.js)
+    "GroupMulti": ("svg", "group-multi"),
+    # Service emblems, top right (html/misc/emblems.json; LmsIconMapping.kt has the colours)
+    "Spotify": ("svg", "spotify"),
+    "Qobuz": ("svg", "qobuz"),
+    "Tidal": ("svg", "tidal"),
+    "Deezer": ("svg", "deezer"),
+    "Bandcamp": ("svg", "bandcamp"),
+    "BbcSounds": ("svg", "bbc-sounds"),
+    "Pandora": ("svg", "pandora"),
+    "Youtube": ("svg", "youtube"),
+    "YoutubeMusic": ("svg", "youtube-music"),
+    "RadioParadise": ("svg", "radioparadise"),
+    "IBroadcast": ("svg", "ibroadcast"),
+    "Twitch": ("svg", "twitch"),
     # Player icons by model (html/misc/player-icons.json)
     "Speaker": ("icon", "hardware/speaker"),
     "Radio": ("icon", "av/radio"),
@@ -96,11 +111,32 @@ def tag(el):
     return el.tag.split("}")[-1]
 
 
+def parse_matrix(tr):
+    """An SVG matrix() without rotation or skew, as (scaleX, scaleY, translateX, translateY)."""
+    m = re.fullmatch(rf"matrix\(({NUM})[ ,]+({NUM})[ ,]+({NUM})[ ,]+({NUM})[ ,]+({NUM})[ ,]+({NUM})\)", tr.strip())
+    if not m or float(m.group(2)) != 0 or float(m.group(3)) != 0:
+        raise SystemExit(f"unsupported transform {tr}")
+    a, _, _, d, e, f = (float(x) for x in m.groups())
+    return a, d, e, f
+
+
+def compose(outer, inner):
+    if outer is None:
+        return inner
+    if inner is None:
+        return outer
+    a, d, e, f = outer
+    a2, d2, e2, f2 = inner
+    return a * a2, d * d2, a * e2 + e, d * f2 + f
+
+
 def style_of(el, inherited):
     s = dict(inherited)
-    for key in ("fill", "stroke", "stroke-width", "stroke-linecap", "fill-rule", "transform"):
+    for key in ("fill", "stroke", "stroke-width", "stroke-linecap", "fill-rule"):
         if key in el.attrib:
             s[key] = el.attrib[key]
+    if "transform" in el.attrib:
+        s["transform"] = compose(inherited.get("transform"), parse_matrix(el.attrib["transform"]))
     return s
 
 
@@ -113,15 +149,15 @@ def layers(el, inherited, out):
     elif t == "circle":
         cx, cy, r = (float(el.attrib[k]) for k in ("cx", "cy", "r"))
         out.append((f"M{cx - r:g},{cy:g}a{r:g},{r:g} 0 1,0 {2 * r:g},0a{r:g},{r:g} 0 1,0 {-2 * r:g},0z", s))
+    elif t == "ellipse":
+        cx, cy, rx, ry = (float(el.attrib[k]) for k in ("cx", "cy", "rx", "ry"))
+        out.append((f"M{cx - rx:g},{cy:g}a{rx:g},{ry:g} 0 1,0 {2 * rx:g},0a{rx:g},{ry:g} 0 1,0 {-2 * rx:g},0z", s))
     elif t == "rect":
         if s.get("fill") != "none":
             raise SystemExit(f"unsupported filled rect in {el.attrib}")
     elif t in ("svg", "g"):
-        if t == "g" and "transform" in el.attrib:
-            raise SystemExit("unsupported group transform")
-        child_style = {k: v for k, v in s.items() if k != "transform"}
         for child in el:
-            layers(child, child_style, out)
+            layers(child, s, out)
     elif t not in ("metadata", "title", "defs", "desc"):
         raise SystemExit(f"unsupported element <{t}>")
 
@@ -145,10 +181,7 @@ def kotlin_layer(d, s):
         args.append("evenOdd = true")
     tr = s.get("transform")
     if tr:
-        m = re.fullmatch(rf"matrix\(({NUM})[ ,]+({NUM})[ ,]+({NUM})[ ,]+({NUM})[ ,]+({NUM})[ ,]+({NUM})\)", tr.strip())
-        if not m or float(m.group(2)) != 0 or float(m.group(3)) != 0:
-            raise SystemExit(f"unsupported transform {tr}")
-        a, _, _, dd, e, f = (float(x) for x in m.groups())
+        a, dd, e, f = tr
         args.append(f"transform = floatArrayOf({a:g}f, {dd:g}f, {e:g}f, {f:g}f)")
     return "p(" + ", ".join(args) + ")"
 
