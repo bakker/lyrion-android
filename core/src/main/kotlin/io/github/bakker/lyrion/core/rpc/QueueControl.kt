@@ -24,6 +24,8 @@ data class QueuePage(
     val currentIndex: Int?,
     /** Length of the whole queue in seconds, when the server reports it. */
     val duration: Double? = null,
+    /** The saved playlist the queue was loaded from or saved as, as LMS remembers it. */
+    val playlistName: String? = null,
 )
 
 /**
@@ -47,6 +49,13 @@ suspend fun LmsClient.removeFromQueue(playerId: String, index: Int) { request(pl
 suspend fun LmsClient.moveInQueue(playerId: String, from: Int, to: Int) { request(playerId, "playlist", "move", from, to) }
 suspend fun LmsClient.clearQueue(playerId: String) { request(playerId, "playlist", "clear") }
 
+/**
+ * Saves the queue as the playlist [name] (overwriting one with that name), as lms-material's Save
+ * queue does. Returns the playlist's id.
+ */
+suspend fun LmsClient.saveQueue(playerId: String, name: String): String =
+    QueueControl.parseSave(request(playerId, "playlist", "save", name))
+
 object QueueControl {
     fun parseDuration(r: JsonObject): Double? =
         (r["playlist duration"] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()?.takeIf { it > 0 }
@@ -60,7 +69,23 @@ object QueueControl {
             items = items,
             total = (r["playlist_tracks"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: items.size,
             currentIndex = (r["playlist_cur_index"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull(),
+            playlistName = (r["playlist_name"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() },
         )
+    }
+
+    /**
+     * The reply of `playlist save`: the new playlist's id. LMS answers writeError while it scans the
+     * library (nothing saved, no id) or when it can't write the playlist file.
+     */
+    fun parseSave(r: JsonObject): String {
+        val id = (r["__playlist_id"] as? JsonPrimitive)?.contentOrNull
+        val failed = (r["writeError"] as? JsonPrimitive)?.contentOrNull == "1"
+        return when {
+            id == null && failed -> throw java.io.IOException("the server is scanning the library; try again later")
+            id == null -> throw java.io.IOException("the server did not save it")
+            failed -> throw java.io.IOException("the server could not write the playlist file")
+            else -> id
+        }
     }
 }
 

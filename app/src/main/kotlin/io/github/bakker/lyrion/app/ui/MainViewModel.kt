@@ -9,6 +9,8 @@
 package io.github.bakker.lyrion.app.ui
 
 import android.os.SystemClock
+import io.github.bakker.lyrion.core.quality.StreamQuality
+import io.github.bakker.lyrion.app.quality.MediaQualityStatus
 import io.github.bakker.lyrion.core.stream.NetworkProfile
 import io.github.bakker.lyrion.core.comet.CometClient
 import io.github.bakker.lyrion.core.comet.liveOrPoll
@@ -79,12 +81,16 @@ import io.github.bakker.lyrion.core.rpc.MusicInfo
 import io.github.bakker.lyrion.core.rpc.musicInfo
 import io.github.bakker.lyrion.core.model.Track
 import io.github.bakker.lyrion.app.offline.DownloadProgress
+import io.github.bakker.lyrion.app.offline.DownloadWorker
 import io.github.bakker.lyrion.app.offline.OfflineSnapshot
 import io.github.bakker.lyrion.core.offline.DownloadQuality
 import io.github.bakker.lyrion.core.offline.OfflineCatalog
 import io.github.bakker.lyrion.core.offline.OfflineKind
 import io.github.bakker.lyrion.core.offline.OfflineTrack
 import io.github.bakker.lyrion.core.offline.offlineKind
+import io.github.bakker.lyrion.core.offline.DownloadEstimate
+import io.github.bakker.lyrion.core.offline.queueDownloadEstimate
+import io.github.bakker.lyrion.core.rpc.saveQueue
 import io.github.bakker.lyrion.core.rpc.playlistTracks
 import io.github.bakker.lyrion.core.rpc.playlists
 import kotlinx.coroutines.async
@@ -98,7 +104,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class Screen { Setup, Players, NowPlaying, Queue, Library, TrackInfo, BugReport, Settings, InterfaceSettings, PlayerSettings, WebSettings, RemoteAccess }
+enum class Screen { Setup, Players, NowPlaying, Queue, Library, TrackInfo, BugReport, Settings, InterfaceSettings, PlayerSettings, WebSettings, RemoteAccess, MediaQuality }
 
 /** The screens framed by the player drawer and top bar, between which the player stays followed. */
 val PLAYER_SCREENS = setOf(Screen.NowPlaying, Screen.Queue, Screen.Library, Screen.TrackInfo)
@@ -165,6 +171,10 @@ data class UiState(
     val searchResults: SearchResults? = null,
     /** Short confirmation such as "Added to queue", cleared on the next action. */
     val libraryMessage: String? = null,
+    /** What the Save queue dialog offers: existing playlist names and the download estimate. */
+    val saveQueue: SaveQueueInfo? = null,
+    /** Short result of a queue action, such as "Saved as …", shown at the bottom of the queue. */
+    val queueMessage: String? = null,
     val pauseOnCall: Boolean = false,
     val resumeAfterCall: Boolean = true,
     val wallpaperColours: Boolean = false,
@@ -198,6 +208,11 @@ data class UiState(
     val downloadWaiting: String? = null,
     val downloadOverMobile: Boolean = false,
     val downloadQuality: Int = DownloadQuality.FOLLOW_PLAYER,
+    /** Media quality: the settings, and what is in use now. */
+    val wifiQuality: StreamQuality = StreamQuality.Lossless,
+    val cellularQuality: StreamQuality = StreamQuality.Automatic,
+    val autoAdjustQuality: Boolean = true,
+    val qualityStatus: MediaQualityStatus? = null,
     /** The server could not be reached, and the app went to the offline player instead. */
     val serverUnreachable: Boolean = false,
 ) {
@@ -206,6 +221,19 @@ data class UiState(
     /** The library is showing the downloads. */
     val showsDownloads: Boolean get() = libraryStack.any { it == LibraryView.Downloads || it is LibraryView.Downloaded }
 }
+
+/**
+ * For the Save queue dialog: names of the saved playlists (to pick one to overwrite), and what
+ * downloading the queue would take ([estimate] null while it is worked out or when it failed).
+ */
+data class SaveQueueInfo(
+    val existing: List<String> = emptyList(),
+    val estimate: DownloadEstimate? = null,
+    val estimating: Boolean = true,
+    /** Free space for downloads on the phone, in bytes. */
+    val freeBytes: Long? = null,
+    val overMobile: Boolean = false,
+)
 
 enum class RepeatState(val label: String) {
     Off("Repeat: off"),
@@ -242,6 +270,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
             remoteMode = app.remote.mode,
             downloadOverMobile = app.settings.downloadOverMobile,
             downloadQuality = app.settings.downloadQuality,
+            wifiQuality = app.settings.wifiQuality,
+            cellularQuality = app.settings.cellularQuality,
+            autoAdjustQuality = app.settings.autoAdjustQuality,
         ),
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -266,6 +297,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         if (saved != null) connect(saved) else discover()
         // Home Wi-Fi to mobile data and back: in Auto the route may change under a live connection.
         viewModelScope.launch { app.remote.generation.drop(1).collect { reroute() } }
+        viewModelScope.launch { app.mediaQuality.status.collect { q -> _state.update { it.copy(qualityStatus = q) } } }
         viewModelScope.launch {
             app.offline.catalog.collect { c ->
                 _state.update { it.copy(offline = c) }
@@ -386,6 +418,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         app.settings.downloadOverMobile = enabled
         _state.update { it.copy(downloadOverMobile = enabled) }
         if (app.offline.catalog.value.pending.isNotEmpty()) app.offline.schedule(restart = true)
+    }
+
+    fun openMediaQuality() {
+        _state.update { it.copy(downloadQuality = app.settings.downloadQuality, screen = Screen.MediaQuality) }
+    }
+
+    fun closeMediaQuality() {
+        _state.update { it.copy(screen = Screen.Settings) }
+    }
+
+    fun setWifiQuality(q: StreamQuality) {
+        app.settings.wifiQuality = q
+        _state.update { it.copy(wifiQuality = q) }
+        app.mediaQuality.settingsChanged()
+    }
+
+    fun setCellularQuality(q: StreamQuality) {
+        app.settings.cellularQuality = q
+        _state.update { it.copy(cellularQuality = q) }
+        app.mediaQuality.settingsChanged()
+    }
+
+    fun setAutoAdjustQuality(enabled: Boolean) {
+        app.settings.autoAdjustQuality = enabled
+        _state.update { it.copy(autoAdjustQuality = enabled) }
+        app.mediaQuality.settingsChanged()
     }
 
     fun setDownloadQuality(value: Int) {
@@ -724,7 +782,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
 
     /** Application settings: the server, this phone as a player, calls and the app itself. */
     fun openSettings() {
-        _state.update { it.copy(screen = Screen.Settings) }
+        _state.update { it.copy(downloadQuality = app.settings.downloadQuality, screen = Screen.Settings) }
     }
 
     override fun openApplicationSettings() = openSettings()
@@ -1106,6 +1164,66 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
 
     override fun clearWholeQueue() {
         if (!offline { it.clear() }) queueCommand { clearQueue(it) }
+    }
+
+    /** Opens the Save queue dialog: loads the playlist names and estimates the download. */
+    override fun prepareSaveQueue() {
+        val lms = client ?: return
+        val id = state.value.selectedPlayerId ?: return
+        val info = SaveQueueInfo(
+            freeBytes = app.noBackupFilesDir.usableSpace,
+            overMobile = app.settings.downloadOverMobile,
+        )
+        _state.update { it.copy(saveQueue = info) }
+        viewModelScope.launch {
+            try {
+                val names = lms.playlists().items.map { it.title }.distinct().sortedWith(String.CASE_INSENSITIVE_ORDER)
+                _state.update { s -> s.copy(saveQueue = s.saveQueue?.copy(existing = names)) }
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Loading playlist names failed", e)
+            }
+            val estimate = try {
+                val onPhone = app.offline.catalog.value.tracks.values.filter { it.isDownloaded }.map { it.id }.toSet()
+                lms.queueDownloadEstimate(id, DownloadWorker.downloadLimit(app), onPhone)
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Estimating the queue download failed", e)
+                null
+            }
+            _state.update { s -> s.copy(saveQueue = s.saveQueue?.copy(estimate = estimate, estimating = false)) }
+        }
+    }
+
+    override fun dismissSaveQueue() {
+        _state.update { it.copy(saveQueue = null) }
+    }
+
+    /**
+     * Saves the queue as the playlist [name], as lms-material's Save queue does, and with [download]
+     * takes that playlist offline as well.
+     */
+    override fun saveQueueAs(name: String, download: Boolean) {
+        val lms = client ?: return
+        val id = state.value.selectedPlayerId ?: return
+        _state.update { it.copy(saveQueue = null) }
+        viewModelScope.launch {
+            val message = try {
+                val playlistId = lms.saveQueue(id, name)
+                if (download) {
+                    val n = app.offline.add(lms, OfflineKind.Playlist, LibraryItem(LibraryKind.Playlist, playlistId, name))
+                    val how = if (app.settings.downloadOverMobile) "" else " on Wi-Fi"
+                    "Saved as $name. Downloading $n ${if (n == 1) "track" else "tracks"}$how"
+                } else {
+                    "Saved as $name"
+                }
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Saving the queue failed", e)
+                "Could not save the queue: ${e.message}"
+            }
+            _state.update { it.copy(queueMessage = message) }
+            loadQueue()
+            delay(4000)
+            _state.update { if (it.queueMessage == message) it.copy(queueMessage = null) else it }
+        }
     }
 
     // --- Library -------------------------------------------------------------------------

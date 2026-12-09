@@ -65,6 +65,7 @@ fun QueueContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
     val status = state.playerStatus
     var confirmClear by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val chrome = LocalChrome.current
@@ -95,8 +96,22 @@ fun QueueContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
         ) {
             Box {
                 IconButton(onClick = { menu = true }) { Icon(PlayerIcons.MoreVert, contentDescription = "More") }
+                // lms-material's queue menu, in its order and wording.
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("Scroll to current track") }, onClick = { menu = false; scrollToCurrent(animate = true) })
+                    if (!state.isOffline) {
+                        DropdownMenuItem(
+                            text = { Text("Save queue") },
+                            leadingIcon = { Icon(PlayerIcons.Save, contentDescription = null) },
+                            enabled = page != null && page.total > 0,
+                            onClick = { menu = false; saving = true; ui.prepareSaveQueue() },
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text("Scroll queue to current track") },
+                        leadingIcon = { Icon(PlayerIcons.PlaylistPlay, contentDescription = null) },
+                        enabled = page != null && page.total > 0,
+                        onClick = { menu = false; scrollToCurrent(animate = true) },
+                    )
                 }
             }
             if (status != null) {
@@ -126,7 +141,7 @@ fun QueueContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
         when {
             page == null -> Text("Loading…", Modifier.padding(16.dp))
             page.items.isEmpty() -> Text("The queue is empty.", Modifier.padding(16.dp))
-            else -> LazyColumn(Modifier.fillMaxSize(), state = listState) {
+            else -> LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState) {
                 val last = page.items.last().index
                 items(page.items, key = { it.index }) { item ->
                     QueueRow(item, current = item.index == page.currentIndex, last = last, ui = ui, accent = chrome.accent)
@@ -134,6 +149,23 @@ fun QueueContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
                 }
             }
         }
+        state.queueMessage?.let {
+            Text(
+                it,
+                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.inverseSurface).padding(16.dp),
+                color = MaterialTheme.colorScheme.inverseOnSurface,
+            )
+        }
+    }
+
+    val saveInfo = state.saveQueue
+    if (saving && saveInfo != null) {
+        SaveQueueDialog(
+            info = saveInfo,
+            currentName = page?.playlistName,
+            onSave = { name, download -> saving = false; ui.saveQueueAs(name, download) },
+            onDismiss = { saving = false; ui.dismissSaveQueue() },
+        )
     }
 
     if (confirmClear) {

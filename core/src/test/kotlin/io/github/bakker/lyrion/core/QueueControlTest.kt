@@ -6,6 +6,10 @@ import io.github.bakker.lyrion.core.rpc.moveInQueue
 import io.github.bakker.lyrion.core.rpc.QueueWindow
 import io.github.bakker.lyrion.core.rpc.queue
 import io.github.bakker.lyrion.core.rpc.removeFromQueue
+import io.github.bakker.lyrion.core.rpc.saveQueue
+import io.github.bakker.lyrion.core.offline.DownloadEstimate
+import io.github.bakker.lyrion.core.offline.SizedTrack
+import io.github.bakker.lyrion.core.offline.queueDownloadEstimate
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -16,6 +20,7 @@ import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -72,6 +77,48 @@ class QueueControlTest {
         assertEquals(listOf("status", "150", "500", "tags:aAlcdKNxytiqse"), sent())
         assertEquals(1, server.requestCount)
         assertEquals(null, page.duration)
+    }
+
+    @Test
+    fun readsThePlaylistNameOfTheQueue() = runTest {
+        server.enqueue(MockResponse().setBody("""{"result":{"playlist_tracks":0,"playlist_name":"Train","playlist_loop":[]}}"""))
+        assertEquals("Train", client.queue("p", withDuration = false).playlistName)
+    }
+
+    @Test
+    fun savesTheQueueAsAPlaylist() = runTest {
+        server.enqueue(MockResponse().setBody("""{"result":{"__playlist_id":"4711"}}"""))
+        assertEquals("4711", client.saveQueue("p", "Train to Brussels"))
+        assertEquals(listOf("playlist", "save", "Train to Brussels"), sent())
+    }
+
+    @Test
+    fun saveFailsWhileTheServerScans() = runTest {
+        server.enqueue(MockResponse().setBody("""{"result":{"writeError":1}}"""))
+        assertThrows(java.io.IOException::class.java) { kotlinx.coroutines.runBlocking { client.saveQueue("p", "X") } }
+    }
+
+    @Test
+    fun estimatesTheDownloadOfTheQueue() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"result":{"playlist_loop":[
+                {"id":1,"type":"flc","bitrate":"900kbps","duration":200,"filesize":22500000},
+                {"id":2,"type":"mp3","bitrate":"320kbps CBR","duration":100,"filesize":4000000},
+                {"id":-3,"remote":1,"title":"Radio"},
+                {"id":1,"type":"flc","bitrate":"900kbps","duration":200,"filesize":22500000},
+                {"id":4,"type":"mp3","bitrate":"128kbps","duration":60,"filesize":960000}]}}""",
+            ),
+        )
+        val e = client.queueDownloadEstimate("p", limitKbps = 320, onPhone = setOf("4"))
+        assertEquals(listOf("status", "0", "10000", "tags:dforx"), sent())
+        assertEquals(3, e.tracks)
+        assertEquals(1, e.alreadyOnPhone)
+        assertEquals(1, e.skipped)
+        // The FLAC as 320 kbps MP3 (200 s = 8 MB), the MP3 as it is.
+        assertEquals(8_000_000L + 4_000_000L, e.bytes)
+        // No limit: originals.
+        assertEquals(22_500_000L, DownloadEstimate.bytes(SizedTrack("1", "flc", 900, 200.0, 22_500_000), 0))
     }
 
     @Test
