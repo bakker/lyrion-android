@@ -174,6 +174,11 @@ interface PlayerUi {
     fun moveQueueItem(from: Int, to: Int)
     fun clearWholeQueue()
 
+    /** Save queue (lms-material's): load what the dialog shows, then save, optionally downloading. */
+    fun prepareSaveQueue() = Unit
+    fun dismissSaveQueue() = Unit
+    fun saveQueueAs(name: String, download: Boolean) = Unit
+
     /** Offline: how much of a playlist, album or track is on the phone, and taking it on or off. */
     fun downloadState(item: LibraryItem): DownloadState = DownloadState.None
     fun download(item: LibraryItem) = Unit

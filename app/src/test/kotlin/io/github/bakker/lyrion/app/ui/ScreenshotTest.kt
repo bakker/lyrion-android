@@ -14,7 +14,10 @@ import android.graphics.Canvas
 import android.graphics.Color as AColor
 import android.graphics.Paint
 import android.graphics.Typeface
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -66,6 +69,36 @@ class ScreenshotTest {
     @Test fun volume() = shot("volume") { NowPlayingContent(playing, Ui, greenCover, ShellPreview.Volume) }
 
     @Test fun queue() = shot("queue") { QueueContent(playing.copy(screen = Screen.Queue), Ui, greenCover) }
+
+    /** The Save queue dialog's body (Robolectric captures no dialog windows), over the queue. */
+    @Test fun saveQueue() = shot("save-queue") {
+        androidx.compose.foundation.layout.Box {
+            QueueContent(playing.copy(screen = Screen.Queue), Ui, greenCover)
+            androidx.compose.material3.Surface(
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+                color = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.Center).padding(24.dp),
+            ) {
+                androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.padding(24.dp)) {
+                    androidx.compose.material3.Text("Save play queue", style = androidx.compose.material3.MaterialTheme.typography.headlineSmall)
+                    androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.height(16.dp))
+                    SaveQueueFields(
+                        info = SaveQueueInfo(
+                            existing = listOf("Train to Brussels", "Sunday"),
+                            estimate = io.github.bakker.lyrion.core.offline.DownloadEstimate(tracks = 503, alreadyOnPhone = 12, bytes = 9_800_000_000, skipped = 1),
+                            estimating = false,
+                            freeBytes = 40_000_000_000,
+                        ),
+                        name = "Train to Brussels",
+                        onName = {},
+                        download = true,
+                        onDownload = {},
+                        submit = {},
+                    )
+                }
+            }
+        }
+    }
 
     @Test fun browse() = shot("browse") { LibraryContent(playing.copy(screen = Screen.Library), Ui, greenCover) }
 
