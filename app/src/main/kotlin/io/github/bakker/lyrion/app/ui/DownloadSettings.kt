@@ -9,11 +9,8 @@
 package io.github.bakker.lyrion.app.ui
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -26,7 +23,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import io.github.bakker.lyrion.core.offline.DownloadQuality
 
 /**
  * Application settings > Downloads: what is on the phone, when and in what quality to download,
@@ -35,7 +31,6 @@ import io.github.bakker.lyrion.core.offline.DownloadQuality
 @Composable
 fun DownloadSettings(state: UiState, vm: MainViewModel) {
     var confirmRemove by remember { mutableStateOf(false) }
-    var qualityOpen by remember { mutableStateOf(false) }
     val c = state.offline
     Text(
         "Downloads",
@@ -64,31 +59,11 @@ fun DownloadSettings(state: UiState, vm: MainViewModel) {
         supportingContent = { Text("Off: downloads wait for Wi-Fi.") },
         trailingContent = { Switch(checked = state.downloadOverMobile, onCheckedChange = vm::setDownloadOverMobile) },
     )
-    Box {
-        ListItem(
-            headlineContent = { Text("Download quality") },
-            supportingContent = {
-                Text(
-                    DownloadQuality.label(state.downloadQuality) + ". " +
-                        "\"Same as this phone's player\" follows its Bitrate limiting in LMS. Files that already fit " +
-                        "are downloaded as they are. Applies to new downloads.",
-                )
-            },
-            trailingContent = { Text("▾") },
-            modifier = Modifier.clickable { qualityOpen = true },
-        )
-        DropdownMenu(expanded = qualityOpen, onDismissRequest = { qualityOpen = false }) {
-            DownloadQuality.CHOICES.forEach { (value, label) ->
-                DropdownMenuItem(
-                    text = { Text(if (value == state.downloadQuality) "✓  $label" else label) },
-                    onClick = {
-                        qualityOpen = false
-                        vm.setDownloadQuality(value)
-                    },
-                )
-            }
-        }
-    }
+    ListItem(
+        headlineContent = { Text("Download quality") },
+        supportingContent = { Text("Set on the Media quality page.") },
+        modifier = Modifier.clickable(onClick = vm::openMediaQuality),
+    )
     if (c.collections.isNotEmpty()) {
         ListItem(
             headlineContent = { Text("Remove all downloads", color = MaterialTheme.colorScheme.error) },

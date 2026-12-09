@@ -83,6 +83,8 @@ class LocalPlayer(
      * a download thread; may block.
      */
     private val resumeFrom: (playing: Boolean) -> okhttp3.Request.Builder? = { null },
+    /** How fast stored streams download, for Media quality's Automatic and Auto-adjust. */
+    private val onDownloadSpeed: (bytes: Long, nanos: Long) -> Unit = { _, _ -> },
 ) : Player.Listener {
     /** Media id of the track playing now; read on download threads. */
     @Volatile
@@ -257,6 +259,7 @@ class LocalPlayer(
                     Log.i(TAG, "Stream $mediaId broke off; resuming")
                     resumeFrom(playingMediaId == mediaId)
                 },
+                onSpeed = onDownloadSpeed,
             )
             downloads[mediaId] = download
             spooledIds += mediaId

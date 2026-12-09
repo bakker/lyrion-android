@@ -38,6 +38,8 @@ class StreamDownload(
     private val resumeFrom: (() -> Request.Builder?)? = null,
     private val retryFor: Long = 5 * 60_000L,
     private val retryPauses: List<Long> = listOf(1_000, 2_000, 5_000, 10_000),
+    /** Download speed: [bytes] took [nanos] to receive. Reported every 2 MB and at the end. */
+    private val onSpeed: (bytes: Long, nanos: Long) -> Unit = { _, _ -> },
 ) {
     val spool = StreamSpool(dir)
 
@@ -137,18 +139,31 @@ class StreamDownload(
                 }
             }
             val buffer = ByteArray(64 * 1024)
+            // Only time spent waiting for the network counts, not time writing to storage.
+            var sampleBytes = 0L
+            var sampleNanos = 0L
             while (true) {
+                val t0 = System.nanoTime()
                 val n = source.read(buffer)
+                sampleNanos += System.nanoTime() - t0
                 if (n < 0) break
                 if (n == 0) continue
                 spool.append(buffer, 0, n)
                 onBytes(n)
+                sampleBytes += n
+                if (sampleBytes >= SPEED_SAMPLE_BYTES) {
+                    onSpeed(sampleBytes, sampleNanos)
+                    sampleBytes = 0
+                    sampleNanos = 0
+                }
             }
+            if (sampleBytes > 0) onSpeed(sampleBytes, sampleNanos)
         }
     }
 
     private companion object {
         const val MIN_OVERLAP = 4L * 1024
         const val MAX_OVERLAP = 64L * 1024
+        const val SPEED_SAMPLE_BYTES = 2L * 1024 * 1024
     }
 }

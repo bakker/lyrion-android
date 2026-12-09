@@ -11,6 +11,7 @@ package io.github.bakker.lyrion.app.data
 import android.content.Context
 import androidx.core.content.edit
 import io.github.bakker.lyrion.core.model.ServerConfig
+import io.github.bakker.lyrion.core.quality.StreamQuality
 import io.github.bakker.lyrion.core.stream.NetworkProfile
 
 /** Persists the chosen server. Passwords stay in app-private storage and never enter bug reports. */
@@ -118,12 +119,35 @@ class SettingsStore(context: Context) {
         set(value) = prefs.edit { putBoolean(KEY_DOWNLOAD_MOBILE, value) }
 
     /**
-     * Download quality: [DownloadQuality.FOLLOW_PLAYER] (the phone player's Bitrate Limiting in LMS,
-     * the default), [DownloadQuality.NO_LIMIT], or a maximum MP3 bitrate in kbps.
+     * Download quality: [DownloadQuality.FOLLOW_PLAYER] (the Wi-Fi streaming quality of Media
+     * quality, the default), [DownloadQuality.NO_LIMIT], or a maximum MP3 bitrate in kbps.
      */
     var downloadQuality: Int
         get() = prefs.getInt(KEY_DOWNLOAD_QUALITY, io.github.bakker.lyrion.core.offline.DownloadQuality.FOLLOW_PLAYER)
         set(value) = prefs.edit { putInt(KEY_DOWNLOAD_QUALITY, value) }
+
+    /**
+     * Set once the download quality was taken over from the player's Bitrate Limiting in LMS, the
+     * setting downloads followed before Media quality existed.
+     */
+    var downloadQualityMigrated: Boolean
+        get() = prefs.getBoolean(KEY_DL_MIGRATED, false)
+        set(value) = prefs.edit { putBoolean(KEY_DL_MIGRATED, value) }
+
+    /** Media quality: streaming quality on Wi-Fi (unmetered networks). */
+    var wifiQuality: StreamQuality
+        get() = StreamQuality.fromName(prefs.getString(KEY_WIFI_QUALITY, null), StreamQuality.Lossless)
+        set(value) = prefs.edit { putString(KEY_WIFI_QUALITY, value.name) }
+
+    /** Media quality: streaming quality on mobile data (metered networks). */
+    var cellularQuality: StreamQuality
+        get() = StreamQuality.fromName(prefs.getString(KEY_CELLULAR_QUALITY, null), StreamQuality.Automatic)
+        set(value) = prefs.edit { putString(KEY_CELLULAR_QUALITY, value.name) }
+
+    /** Media quality: step down when streams can't keep up, and back up when they can. */
+    var autoAdjustQuality: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_ADJUST, true)
+        set(value) = prefs.edit { putBoolean(KEY_AUTO_ADJUST, value) }
 
     /** The Don't Stop The Music provider last used on a player, so Repeat can switch it back on. */
     fun lastDstmProvider(playerId: String): String? = prefs.getString(KEY_DSTM_PREFIX + playerId, null)
@@ -133,6 +157,10 @@ class SettingsStore(context: Context) {
 
     private companion object {
         const val KEY_HOST = "server_host"
+        const val KEY_WIFI_QUALITY = "wifi_quality"
+        const val KEY_DL_MIGRATED = "download_quality_migrated"
+        const val KEY_CELLULAR_QUALITY = "cellular_quality"
+        const val KEY_AUTO_ADJUST = "auto_adjust_quality"
         const val KEY_DEVELOPER = "developer_options"
         const val KEY_SIM_NETWORK = "simulated_network"
         const val KEY_SIM_DROPS = "simulated_drops"

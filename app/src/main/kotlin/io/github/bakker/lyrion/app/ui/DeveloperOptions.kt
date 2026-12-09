@@ -68,7 +68,8 @@ fun DeveloperSection(state: UiState, vm: MainViewModel) {
     )
     Text(
         "Slows down the music this phone's player streams, to try playback on a bad connection. " +
-            "The rest of the app keeps the real network.",
+            "The rest of the app keeps the real network. While it runs, Media quality treats the phone as " +
+            "being on mobile data, so the Cellular setting applies.",
         style = MaterialTheme.typography.bodySmall,
         modifier = Modifier.padding(horizontal = 16.dp),
     )
