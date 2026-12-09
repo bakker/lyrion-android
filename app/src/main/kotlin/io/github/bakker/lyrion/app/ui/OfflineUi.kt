@@ -58,7 +58,8 @@ object OfflineUi {
         val current = s.current
         return PlayerStatus(
             playerId = OFFLINE_PLAYER_ID,
-            playerName = OFFLINE_PLAYER_NAME,
+            // Short, so it fits the top bar; the drawer says "Offline (this phone)".
+            playerName = "Offline",
             mode = when {
                 current == null -> PlayMode.Stop
                 s.playing -> PlayMode.Play

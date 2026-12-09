@@ -179,7 +179,7 @@ class ScreenshotTest {
                 serverUnreachable = true,
                 offline = catalog,
                 playerStatus = status(tracks[0], 0).copy(
-                    playerId = OFFLINE_PLAYER_ID, playerName = OFFLINE_PLAYER_NAME, queueLength = 2, isSynced = false, volumeFixed = true,
+                    playerId = OFFLINE_PLAYER_ID, playerName = "Offline", queueLength = 2, isSynced = false, volumeFixed = true,
                 ),
                 queue = QueuePage(listOf(QueueItem(0, tracks[0]), QueueItem(1, tracks[4])), 2, 0, 436.0),
             )
