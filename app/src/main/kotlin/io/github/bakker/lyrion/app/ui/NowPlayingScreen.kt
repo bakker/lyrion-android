@@ -200,6 +200,23 @@ private fun ProgressRow(position: Double, duration: Double?, onSeek: (Double) ->
     }
 }
 
+/** lms-material's repeat icons: off, one track, the queue, Don't Stop The Music (∞). */
+internal val RepeatState.icon: ImageVector
+    get() = when (this) {
+        RepeatState.Off -> LmsIcons.RepeatOff
+        RepeatState.Track -> PlayerIcons.RepeatOne
+        RepeatState.Queue -> PlayerIcons.Repeat
+        RepeatState.DontStopTheMusic -> LmsIcons.AllInclusive
+    }
+
+/** lms-material's shuffle icons: off, by track, by release. */
+internal val ShuffleMode.icon: ImageVector
+    get() = when (this) {
+        ShuffleMode.Off -> LmsIcons.ShuffleOff
+        ShuffleMode.Tracks -> PlayerIcons.Shuffle
+        ShuffleMode.Releases -> LmsIcons.ShuffleAlbums
+    }
+
 /** Repeat · Previous · Play/Pause · Next · Shuffle, as lms-material lays them out. */
 @Composable
 private fun TransportRow(status: PlayerStatus, repeat: RepeatState, ui: PlayerUi) {
@@ -210,8 +227,8 @@ private fun TransportRow(status: PlayerStatus, repeat: RepeatState, ui: PlayerUi
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ModeButton(
-            icon = if (repeat == RepeatState.Track) PlayerIcons.RepeatOne else PlayerIcons.Repeat,
-            symbol = if (repeat == RepeatState.DontStopTheMusic) "∞" else null,
+            icon = repeat.icon,
+            symbol = null,
             on = repeat != RepeatState.Off,
             caption = when (repeat) {
                 RepeatState.Off -> null
@@ -230,7 +247,7 @@ private fun TransportRow(status: PlayerStatus, repeat: RepeatState, ui: PlayerUi
             Icon(PlayerIcons.SkipNext, contentDescription = "Next", modifier = Modifier.size(30.dp))
         }
         ModeButton(
-            icon = PlayerIcons.Shuffle,
+            icon = shuffle.icon,
             symbol = null,
             on = shuffle != ShuffleMode.Off,
             caption = when (shuffle) {

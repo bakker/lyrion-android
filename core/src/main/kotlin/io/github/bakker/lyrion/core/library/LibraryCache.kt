@@ -104,6 +104,11 @@ class LibraryCache(private val dir: File) {
                         i.duration?.let { put("d", it) }
                         i.trackNumber?.let { put("n", it) }
                         i.composerId?.let { put("c", it) }
+                        i.service?.let { put("sv", it) }
+                        i.discCount?.let { put("dc", it) }
+                        i.groupCount?.let { put("gc", it) }
+                        if (!i.contiguousGroups) put("cg", false)
+                        if (i.ofWork) put("w", true)
                     },
                 )
             }
@@ -121,6 +126,11 @@ class LibraryCache(private val dir: File) {
                     duration = o.str("d")?.toDoubleOrNull(),
                     trackNumber = o.str("n")?.toIntOrNull(),
                     composerId = o.str("c"),
+                    service = o.str("sv"),
+                    discCount = o.str("dc")?.toIntOrNull(),
+                    groupCount = o.str("gc")?.toIntOrNull(),
+                    contiguousGroups = o.str("cg") != "false",
+                    ofWork = o.str("w") == "true",
                 )
             }
 

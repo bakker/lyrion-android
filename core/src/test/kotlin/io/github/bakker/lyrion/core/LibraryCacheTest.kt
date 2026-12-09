@@ -16,6 +16,7 @@ class LibraryCacheTest {
         LibraryItem(LibraryKind.Album, "12", "Kind of Blue", "Miles Davis", artworkId = "ab12"),
         LibraryItem(LibraryKind.Track, "7", "So What", duration = 562.5, trackNumber = 1),
         LibraryItem(LibraryKind.Work, "3", "Goldberg \"Variations\"", composerId = "44"),
+        LibraryItem(LibraryKind.Album, "13", "Bach: Cantatas", service = "spotify", discCount = 3, groupCount = 4, contiguousGroups = false, ofWork = true),
     )
 
     @Test

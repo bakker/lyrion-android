@@ -1,6 +1,7 @@
 package io.github.bakker.lyrion.core
 
 import io.github.bakker.lyrion.core.model.ServerConfig
+import io.github.bakker.lyrion.core.rpc.AlbumGrouping
 import io.github.bakker.lyrion.core.rpc.BrowseCategory
 import io.github.bakker.lyrion.core.rpc.LibraryKind
 import io.github.bakker.lyrion.core.rpc.LmsClient
@@ -9,6 +10,7 @@ import io.github.bakker.lyrion.core.rpc.albumTracks
 import io.github.bakker.lyrion.core.rpc.albums
 import io.github.bakker.lyrion.core.rpc.artists
 import io.github.bakker.lyrion.core.rpc.browse
+import io.github.bakker.lyrion.core.rpc.groupDiscs
 import io.github.bakker.lyrion.core.rpc.queueItem
 import io.github.bakker.lyrion.core.rpc.search
 import io.github.bakker.lyrion.core.rpc.workAlbums
@@ -69,7 +71,7 @@ class LibraryTest {
         reply("""{"count":1,"albums_loop":[{"id":77,"album":"Dummy","artist":"Portishead"}]}""")
         val random = client.browse(BrowseCategory.RandomReleases)
         assertEquals("Dummy", random.items.single().title)
-        assertEquals(listOf("albums", "0", "300", "sort:random", "tags:alyj"), sent().second)
+        assertEquals(listOf("albums", "0", "300", "sort:random", "tags:alyjq2E"), sent().second)
 
         reply("""{"count":1,"artists_loop":[{"id":5,"artist":"Pink Floyd"}]}""")
         client.browse(BrowseCategory.AlbumArtists)
@@ -89,6 +91,32 @@ class LibraryTest {
         reply("{}")
         client.queueItem("p", work, QueueAction.Play)
         assertEquals("p" to listOf("playlistcontrol", "cmd:load", "work_id:9", "composer_id:3"), sent())
+    }
+
+    @Test
+    fun readsLmsMaterialBadges() = runTest {
+        reply(
+            """{"count":4,"albums_loop":[
+               {"id":1,"album":"Live at Wembley '86","disccount":2,"group_count":1,"contiguous_groups":1},
+               {"id":2,"album":"Fantasies & Delusions","disccount":1,"group_count":8,"contiguous_groups":1},
+               {"id":3,"album":"Shuffled","group_count":3,"contiguous_groups":0},
+               {"id":4,"album":"Highway Song Live","extid":"spotify:album:4Xx"}]}""",
+        )
+        val (live, classical, shuffled, spotify) = client.browse(BrowseCategory.RandomReleases).items
+        assertEquals(AlbumGrouping.Discs, live.grouping(groupDiscs = true))
+        assertEquals(AlbumGrouping.None, live.grouping(groupDiscs = false))
+        assertEquals(AlbumGrouping.Groups, classical.grouping(groupDiscs = true))
+        assertEquals(AlbumGrouping.None, shuffled.grouping(groupDiscs = true))
+        assertEquals("spotify", spotify.service)
+        sent()
+
+        reply("""{"_p2":"1"}""")
+        assertTrue(client.groupDiscs())
+        assertEquals(listOf("pref", "groupdiscs", "?"), sent().second)
+
+        reply("""{"count":1,"albums_loop":[{"id":5,"album":"St Matthew Passion"}]}""")
+        val work = client.workAlbums(io.github.bakker.lyrion.core.rpc.LibraryItem(LibraryKind.Work, "9", "")).items.single()
+        assertEquals(AlbumGrouping.Groups, work.grouping(groupDiscs = false))
     }
 
     @Test
