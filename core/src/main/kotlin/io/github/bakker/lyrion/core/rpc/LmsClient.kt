@@ -125,6 +125,7 @@ class LmsClient(
                 totalAlbums = result.number("info total albums"),
                 totalArtists = result.number("info total artists"),
                 totalSongs = result.number("info total songs"),
+                lastScan = result.string("lastscan")?.toDoubleOrNull()?.toLong(),
             )
         }
 

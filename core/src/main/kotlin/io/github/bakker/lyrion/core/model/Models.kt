@@ -38,4 +38,6 @@ data class ServerStatus(
     val totalAlbums: Int?,
     val totalArtists: Int?,
     val totalSongs: Int?,
+    /** When the library was last scanned (seconds since 1970); stored lists older than that are stale. */
+    val lastScan: Long? = null,
 )

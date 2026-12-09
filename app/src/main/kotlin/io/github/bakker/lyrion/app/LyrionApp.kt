@@ -11,6 +11,9 @@ package io.github.bakker.lyrion.app
 import io.github.bakker.lyrion.app.offline.OfflinePlayer
 import io.github.bakker.lyrion.app.offline.OfflineStore
 import android.app.Application
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
 import android.util.Log
 import io.github.bakker.lyrion.app.data.SettingsStore
 import io.github.bakker.lyrion.app.quality.MediaQualityController
@@ -47,7 +50,10 @@ object AppLog {
     }
 }
 
-class LyrionApp : Application() {
+class LyrionApp : Application(), SingletonImageLoader.Factory {
+    override fun newImageLoader(context: PlatformContext): ImageLoader =
+        CoverCache.imageLoader(this) { if (::settings.isInitialized) settings.server else null }
+
     /** Applies the saved simulation; it only runs while developer options are on. */
     fun applyNetworkSimulation() {
         val on = settings.developerOptions
