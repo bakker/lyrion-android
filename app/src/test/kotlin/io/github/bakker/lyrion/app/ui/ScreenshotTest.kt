@@ -69,6 +69,10 @@ class ScreenshotTest {
 
     @Test fun browse() = shot("browse") { LibraryContent(playing.copy(screen = Screen.Library), Ui, greenCover) }
 
+    @Test fun myMusic() = shot("my-music") {
+        LibraryContent(playing.copy(screen = Screen.Library, libraryStack = listOf(LibraryView.Home, LibraryView.MyMusic)), Ui, greenCover)
+    }
+
     @Test fun trackInfo() = shot("track-info") { TrackInfoContent(playing.copy(screen = Screen.TrackInfo), Ui, greenCover) }
 
     @Test fun downloads() = shot("downloads") {

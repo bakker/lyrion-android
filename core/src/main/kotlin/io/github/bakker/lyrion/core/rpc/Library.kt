@@ -56,7 +56,7 @@ enum class BrowseCategory(val title: String, val section: Section, internal val 
     PopularAlbums("Popular Albums", Section.Releases, listOf("albums", "sort:popular"), 100),
     ;
 
-    enum class Section(val title: String) { Artists("Artists"), Releases("By Release") }
+    enum class Section(val title: String) { Artists("By Artist"), Releases("By Release") }
 
     /** Albums show as a cover grid; artists and works as a list. */
     val showsAlbums: Boolean get() = command.first() == "albums"

@@ -351,7 +351,7 @@ private fun PlayerTopBar(state: UiState, onMenu: () -> Unit, onVolume: () -> Uni
         if (!state.isOffline) Row(Modifier.align(Alignment.CenterEnd)) {
             IconButton(onClick = onVolume) {
                 Icon(
-                    if (status?.isMuted == true) PlayerIcons.VolumeOff else PlayerIcons.VolumeUp,
+                    volumeIcon(status?.isMuted == true, status?.volume ?: 0),
                     contentDescription = "Volume",
                 )
             }
@@ -459,7 +459,7 @@ private fun VolumeRow(v: PlayerVolume, selected: Boolean, ui: PlayerUi) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { ui.togglePlayerMute(v.playerId) }) {
                 Icon(
-                    if (v.muted) PlayerIcons.VolumeOff else PlayerIcons.VolumeUp,
+                    volumeIcon(v.muted, v.volume),
                     contentDescription = if (v.muted) "Unmute ${v.name}" else "Mute ${v.name}",
                 )
             }
@@ -490,10 +490,12 @@ fun PlayerTabs(current: PlayerTab, ui: PlayerUi) {
     NavigationBar(containerColor = chrome.bar.copy(alpha = 0.92f), tonalElevation = 0.dp) {
         val colours = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f))
         listOf(
-            Triple(PlayerTab.Browse, PlayerIcons.LibraryMusic, "Browse"),
-            Triple(PlayerTab.Playing, PlayerIcons.MusicNote, "Playing"),
-            Triple(PlayerTab.Queue, PlayerIcons.QueueMusic, "Queue"),
-        ).forEach { (tab, icon, label) ->
+            // lms-material: filled icon for the open tab, outlined for the others (js/constants.js).
+            Triple(PlayerTab.Browse, PlayerIcons.LibraryMusic to LmsIcons.LibraryMusicOutline, "Browse"),
+            Triple(PlayerTab.Playing, PlayerIcons.MusicNote to LmsIcons.MusicNoteOutline, "Playing"),
+            Triple(PlayerTab.Queue, PlayerIcons.QueueMusic to LmsIcons.QueueMusicOutline, "Queue"),
+        ).forEach { (tab, icons, label) ->
+            val icon = if (current == tab) icons.first else icons.second
             NavigationBarItem(
                 selected = current == tab,
                 onClick = {
@@ -636,14 +638,14 @@ private fun PlayerDrawer(state: UiState, ui: PlayerUi, onClose: () -> Unit) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
         )
-        DrawerRow(PlayerIcons.AppSettings, "Application") { onClose(); ui.openApplicationSettings() }
+        DrawerRow(LmsIcons.AppSettings, "Application") { onClose(); ui.openApplicationSettings() }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            DrawerRow(PlayerIcons.Palette, "Interface") { onClose(); ui.openInterfaceSettings() }
+            DrawerRow(LmsIcons.UiSettings, "Interface") { onClose(); ui.openInterfaceSettings() }
         }
         if (state.selectedPlayerId != null && !state.isOffline) {
-            DrawerRow(PlayerIcons.Settings, "Player") { onClose(); ui.openPlayerSettings() }
+            DrawerRow(LmsIcons.PlayerSettings, "Player") { onClose(); ui.openPlayerSettings() }
         }
-        if (state.status != null) DrawerRow(PlayerIcons.Server, "Server") { onClose(); ui.openServerSettings() }
+        if (state.status != null) DrawerRow(LmsIcons.ServerSettings, "Server") { onClose(); ui.openServerSettings() }
         Spacer(Modifier.height(8.dp))
     }
 }
@@ -695,7 +697,7 @@ private fun AllPlayersMenu(expanded: Boolean, onDismiss: () -> Unit, ui: PlayerU
 
 @Composable
 private fun DrawerPlayerRow(player: Player, isLocal: Boolean, selected: Boolean, onClick: () -> Unit, onPower: () -> Unit) =
-    DrawerPlayerRow(player, if (isLocal) PlayerIcons.Smartphone else PlayerIcons.Speaker, selected, onClick, onPower)
+    DrawerPlayerRow(player, if (isLocal) PlayerIcons.Smartphone else playerIcon(player), selected, onClick, onPower)
 
 @Composable
 private fun DrawerPlayerRow(player: Player, icon: ImageVector, selected: Boolean, onClick: () -> Unit, onPower: () -> Unit) {
