@@ -126,6 +126,14 @@ class SettingsStore(context: Context) {
         get() = prefs.getInt(KEY_DOWNLOAD_QUALITY, io.github.bakker.lyrion.core.offline.DownloadQuality.FOLLOW_PLAYER)
         set(value) = prefs.edit { putInt(KEY_DOWNLOAD_QUALITY, value) }
 
+    /**
+     * Set once the download quality was taken over from the player's Bitrate Limiting in LMS, the
+     * setting downloads followed before Media quality existed.
+     */
+    var downloadQualityMigrated: Boolean
+        get() = prefs.getBoolean(KEY_DL_MIGRATED, false)
+        set(value) = prefs.edit { putBoolean(KEY_DL_MIGRATED, value) }
+
     /** Media quality: streaming quality on Wi-Fi (unmetered networks). */
     var wifiQuality: StreamQuality
         get() = StreamQuality.fromName(prefs.getString(KEY_WIFI_QUALITY, null), StreamQuality.Lossless)
@@ -150,6 +158,7 @@ class SettingsStore(context: Context) {
     private companion object {
         const val KEY_HOST = "server_host"
         const val KEY_WIFI_QUALITY = "wifi_quality"
+        const val KEY_DL_MIGRATED = "download_quality_migrated"
         const val KEY_CELLULAR_QUALITY = "cellular_quality"
         const val KEY_AUTO_ADJUST = "auto_adjust_quality"
         const val KEY_DEVELOPER = "developer_options"

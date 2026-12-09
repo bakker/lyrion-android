@@ -400,7 +400,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
     }
 
     fun openMediaQuality() {
-        _state.update { it.copy(screen = Screen.MediaQuality) }
+        _state.update { it.copy(downloadQuality = app.settings.downloadQuality, screen = Screen.MediaQuality) }
     }
 
     fun closeMediaQuality() {
@@ -761,7 +761,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
 
     /** Application settings: the server, this phone as a player, calls and the app itself. */
     fun openSettings() {
-        _state.update { it.copy(screen = Screen.Settings) }
+        _state.update { it.copy(downloadQuality = app.settings.downloadQuality, screen = Screen.Settings) }
     }
 
     override fun openApplicationSettings() = openSettings()

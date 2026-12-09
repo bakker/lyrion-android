@@ -37,6 +37,8 @@ import io.github.bakker.lyrion.core.offline.streamingInfo
 import io.github.bakker.lyrion.core.rpc.LmsClient
 import io.github.bakker.lyrion.core.rpc.pause
 import io.github.bakker.lyrion.core.rpc.setPlayerPref
+import io.github.bakker.lyrion.core.offline.DownloadQuality
+import io.github.bakker.lyrion.core.offline.playerBitrateLimit
 import io.github.bakker.lyrion.core.rpc.playingAndNextTrackIds
 import io.github.bakker.lyrion.core.rpc.setVolume
 import io.github.bakker.lyrion.core.slimproto.CommandPacket
@@ -267,12 +269,29 @@ class LocalPlaybackService : Service() {
     @Volatile
     private var appliedLimit: Int? = null
 
+    /**
+     * Downloads used to follow this player's Bitrate Limiting in LMS, which Media quality now
+     * changes with the network. Before it first does, the value set in LMS becomes the download
+     * quality, so downloads stay as capped as they were (hi-res FLAC included).
+     */
+    private suspend fun keepDownloadQuality(client: LmsClient) {
+        val settings = app.settings
+        if (settings.downloadQualityMigrated) return
+        if (settings.downloadQuality == DownloadQuality.FOLLOW_PLAYER) {
+            val limit = client.playerBitrateLimit(SlimProtoCodec.playerId(deviceId))
+            settings.downloadQuality = limit
+            AppLog.i(TAG, "Download quality kept at the player's Bitrate Limiting: ${DownloadQuality.label(limit)}")
+        }
+        settings.downloadQualityMigrated = true
+    }
+
     private suspend fun applyQuality() {
         val client = lms ?: return
         if (connection == null) return
         val kbps = app.mediaQuality.status.value.active.kbps
         if (kbps == appliedLimit) return
         try {
+            keepDownloadQuality(client)
             client.setPlayerPref(SlimProtoCodec.playerId(deviceId), "maxBitrate", kbps)
             appliedLimit = kbps
             AppLog.i(TAG, "Bitrate Limiting in LMS set to ${if (kbps == 0) "no limit" else "$kbps kbps"}")
