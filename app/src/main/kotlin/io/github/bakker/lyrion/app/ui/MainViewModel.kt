@@ -81,12 +81,16 @@ import io.github.bakker.lyrion.core.rpc.MusicInfo
 import io.github.bakker.lyrion.core.rpc.musicInfo
 import io.github.bakker.lyrion.core.model.Track
 import io.github.bakker.lyrion.app.offline.DownloadProgress
+import io.github.bakker.lyrion.app.offline.DownloadWorker
 import io.github.bakker.lyrion.app.offline.OfflineSnapshot
 import io.github.bakker.lyrion.core.offline.DownloadQuality
 import io.github.bakker.lyrion.core.offline.OfflineCatalog
 import io.github.bakker.lyrion.core.offline.OfflineKind
 import io.github.bakker.lyrion.core.offline.OfflineTrack
 import io.github.bakker.lyrion.core.offline.offlineKind
+import io.github.bakker.lyrion.core.offline.DownloadEstimate
+import io.github.bakker.lyrion.core.offline.queueDownloadEstimate
+import io.github.bakker.lyrion.core.rpc.saveQueue
 import io.github.bakker.lyrion.core.rpc.playlistTracks
 import io.github.bakker.lyrion.core.rpc.playlists
 import kotlinx.coroutines.async
@@ -167,6 +171,10 @@ data class UiState(
     val searchResults: SearchResults? = null,
     /** Short confirmation such as "Added to queue", cleared on the next action. */
     val libraryMessage: String? = null,
+    /** What the Save queue dialog offers: existing playlist names and the download estimate. */
+    val saveQueue: SaveQueueInfo? = null,
+    /** Short result of a queue action, such as "Saved as …", shown at the bottom of the queue. */
+    val queueMessage: String? = null,
     val pauseOnCall: Boolean = false,
     val resumeAfterCall: Boolean = true,
     val wallpaperColours: Boolean = false,
@@ -213,6 +221,19 @@ data class UiState(
     /** The library is showing the downloads. */
     val showsDownloads: Boolean get() = libraryStack.any { it == LibraryView.Downloads || it is LibraryView.Downloaded }
 }
+
+/**
+ * For the Save queue dialog: names of the saved playlists (to pick one to overwrite), and what
+ * downloading the queue would take ([estimate] null while it is worked out or when it failed).
+ */
+data class SaveQueueInfo(
+    val existing: List<String> = emptyList(),
+    val estimate: DownloadEstimate? = null,
+    val estimating: Boolean = true,
+    /** Free space for downloads on the phone, in bytes. */
+    val freeBytes: Long? = null,
+    val overMobile: Boolean = false,
+)
 
 enum class RepeatState(val label: String) {
     Off("Repeat: off"),
@@ -1143,6 +1164,66 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
 
     override fun clearWholeQueue() {
         if (!offline { it.clear() }) queueCommand { clearQueue(it) }
+    }
+
+    /** Opens the Save queue dialog: loads the playlist names and estimates the download. */
+    override fun prepareSaveQueue() {
+        val lms = client ?: return
+        val id = state.value.selectedPlayerId ?: return
+        val info = SaveQueueInfo(
+            freeBytes = app.noBackupFilesDir.usableSpace,
+            overMobile = app.settings.downloadOverMobile,
+        )
+        _state.update { it.copy(saveQueue = info) }
+        viewModelScope.launch {
+            try {
+                val names = lms.playlists().items.map { it.title }.distinct().sortedWith(String.CASE_INSENSITIVE_ORDER)
+                _state.update { s -> s.copy(saveQueue = s.saveQueue?.copy(existing = names)) }
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Loading playlist names failed", e)
+            }
+            val estimate = try {
+                val onPhone = app.offline.catalog.value.tracks.values.filter { it.isDownloaded }.map { it.id }.toSet()
+                lms.queueDownloadEstimate(id, DownloadWorker.downloadLimit(app), onPhone)
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Estimating the queue download failed", e)
+                null
+            }
+            _state.update { s -> s.copy(saveQueue = s.saveQueue?.copy(estimate = estimate, estimating = false)) }
+        }
+    }
+
+    override fun dismissSaveQueue() {
+        _state.update { it.copy(saveQueue = null) }
+    }
+
+    /**
+     * Saves the queue as the playlist [name], as lms-material's Save queue does, and with [download]
+     * takes that playlist offline as well.
+     */
+    override fun saveQueueAs(name: String, download: Boolean) {
+        val lms = client ?: return
+        val id = state.value.selectedPlayerId ?: return
+        _state.update { it.copy(saveQueue = null) }
+        viewModelScope.launch {
+            val message = try {
+                val playlistId = lms.saveQueue(id, name)
+                if (download) {
+                    val n = app.offline.add(lms, OfflineKind.Playlist, LibraryItem(LibraryKind.Playlist, playlistId, name))
+                    val how = if (app.settings.downloadOverMobile) "" else " on Wi-Fi"
+                    "Saved as $name. Downloading $n ${if (n == 1) "track" else "tracks"}$how"
+                } else {
+                    "Saved as $name"
+                }
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Saving the queue failed", e)
+                "Could not save the queue: ${e.message}"
+            }
+            _state.update { it.copy(queueMessage = message) }
+            loadQueue()
+            delay(4000)
+            _state.update { if (it.queueMessage == message) it.copy(queueMessage = null) else it }
+        }
     }
 
     // --- Library -------------------------------------------------------------------------

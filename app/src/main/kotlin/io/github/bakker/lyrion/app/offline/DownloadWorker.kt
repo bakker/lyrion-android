@@ -57,12 +57,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val lms = LmsClient(config)
         try {
             store.refreshPlaylists(lms)
-            val limit = when (val q = app.settings.downloadQuality) {
-                // Downloads mostly run on Wi-Fi, so they follow its streaming quality, not the
-                // Bitrate Limiting in LMS, which now changes with the network.
-                DownloadQuality.FOLLOW_PLAYER -> app.mediaQuality.downloadLimitFollowingWifi()
-                else -> q
-            }
+            val limit = downloadLimit(app)
             val downloader = TrackDownloader()
             val skipped = mutableSetOf<String>()
             var count = 0
@@ -169,9 +164,19 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
     }
 
-    private companion object {
-        const val TAG = "Offline"
-        const val CHANNEL_ID = "downloads"
-        const val NOTIFICATION_ID = 3484
+    companion object {
+        /**
+         * The bitrate limit downloads use (kbps, 0 for none): the Download quality setting.
+         * Downloads mostly run on Wi-Fi, so "as Wi-Fi" follows its streaming quality, not the
+         * Bitrate Limiting in LMS, which changes with the network.
+         */
+        fun downloadLimit(app: LyrionApp): Int = when (val q = app.settings.downloadQuality) {
+            DownloadQuality.FOLLOW_PLAYER -> app.mediaQuality.downloadLimitFollowingWifi()
+            else -> q
+        }
+
+        private const val TAG = "Offline"
+        private const val CHANNEL_ID = "downloads"
+        private const val NOTIFICATION_ID = 3484
     }
 }
