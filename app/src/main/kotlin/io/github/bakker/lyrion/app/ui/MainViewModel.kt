@@ -15,6 +15,7 @@ import io.github.bakker.lyrion.core.stream.NetworkProfile
 import io.github.bakker.lyrion.core.comet.CometClient
 import io.github.bakker.lyrion.core.comet.liveOrPoll
 import io.github.bakker.lyrion.core.rpc.playerStatusUpdates
+import io.github.bakker.lyrion.core.rpc.groupDiscs
 import io.github.bakker.lyrion.core.rpc.serverStatusUpdates
 import kotlinx.coroutines.flow.flow
 import android.app.Application
@@ -194,6 +195,8 @@ data class UiState(
     val webSettings: WebSettingsPage? = null,
     /** New releases for the Browse home page; null while loading. */
     val newMusic: List<LibraryItem>? = null,
+    /** LMS's "group discs" preference, which decides lms-material's multi-disc badge; null until read. */
+    val groupDiscs: Boolean? = null,
     /** Volumes of the connected players for the volume panel; null while loading. */
     val volumes: List<PlayerVolume>? = null,
     /** Lyrics, biography and review of the playing track (MAI plugin), and the track they are for. */
@@ -1447,6 +1450,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         }
         val lms = client ?: return
         viewModelScope.launch {
+            if (state.value.groupDiscs == null) {
+                runCatching { lms.groupDiscs() }.onSuccess { v -> _state.update { it.copy(groupDiscs = v) } }
+            }
             try {
                 when (view) {
                     LibraryView.Home -> _state.update { it.copy(newMusic = lms.browse(BrowseCategory.NewMusic, count = 25).items) }

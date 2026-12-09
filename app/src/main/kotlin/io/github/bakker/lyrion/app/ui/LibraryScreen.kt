@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -40,7 +41,6 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -72,7 +72,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.bakker.lyrion.core.rpc.BrowseCategory
 import io.github.bakker.lyrion.core.rpc.LibraryItem
 import io.github.bakker.lyrion.core.rpc.LibraryKind
@@ -107,11 +106,11 @@ fun LibraryContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
         state,
         ui,
         cover,
-        bottomBar = { MiniPlayer(state, ui, cover, PlayerIcons.QueueMusic, "Queue", ui::openQueue) },
+        bottomBar = { MiniPlayer(state, ui, cover, LmsIcons.QueueMusicOutline, "Queue", ui::openQueue) },
     ) {
         SubToolbar(title, onBack = if (state.libraryStack.size <= 1) null else ui::libraryBack) {
             if (view == LibraryView.Category(BrowseCategory.RandomReleases)) {
-                IconButton(onClick = ui::libraryRefresh) { Icon(PlayerIcons.Dice, contentDescription = "New random releases") }
+                IconButton(onClick = ui::libraryRefresh) { Icon(LmsIcons.Refresh, contentDescription = "Reload") }
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -185,13 +184,13 @@ private fun LibraryHome(state: UiState, ui: PlayerUi) {
             newMusic == null -> Text("Loading…", Modifier.padding(16.dp))
             newMusic.isEmpty() -> Text("Nothing new.", Modifier.padding(16.dp))
             else -> LazyRow(contentPadding = PaddingValues(horizontal = 8.dp)) {
-                items(newMusic, key = { it.id }) { AlbumCard(it, ui) }
+                items(newMusic, key = { it.id }) { AlbumCard(it, ui, state.groupDiscs == true) }
             }
         }
         HomeSection(PlayerIcons.MusicNote, "Explore")
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp)) {
             ExploreTile(PlayerIcons.LibraryMusic, "My Music", Modifier.weight(1f)) { ui.libraryOpen(LibraryView.MyMusic) }
-            ExploreTile(PlayerIcons.Dice, "Random Releases", Modifier.weight(1f)) {
+            ExploreTile(LmsIcons.DiceRelease, "Random Releases", Modifier.weight(1f)) {
                 ui.libraryOpen(LibraryView.Category(BrowseCategory.RandomReleases))
             }
             ExploreTile(PlayerIcons.NewReleases, "New Music", Modifier.weight(1f)) {
@@ -227,11 +226,12 @@ private fun HomeSection(icon: ImageVector, title: String, action: @Composable ()
 }
 
 @Composable
-private fun AlbumCard(item: LibraryItem, ui: PlayerUi) {
+private fun AlbumCard(item: LibraryItem, ui: PlayerUi, groupDiscs: Boolean) {
     var menu by remember { mutableStateOf(false) }
     Column(Modifier.width(144.dp).padding(6.dp).clip(MaterialTheme.shapes.small).clickable { ui.libraryTap(item) }) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
             CoverImage(ui.coverUrl(item, 300), ui.artworkAuthHeader(), Modifier.fillMaxSize())
+            CoverBadges(item, groupDiscs)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -282,81 +282,59 @@ private fun ExploreTile(icon: ImageVector, label: String, modifier: Modifier, on
     }
 }
 
-/** The library by artist and by release, as on lms-material's My Music page. */
+/**
+ * The library by artist, by release and the rest, as on lms-material's My Music page: a header
+ * per group with its icon, then the categories as plain icon tiles, all with lms-material's icons.
+ */
 @Composable
 private fun MyMusic(ui: PlayerUi) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Text(
-            "Playlists",
-            style = MaterialTheme.typography.titleMedium,
-            color = LocalChrome.current.accent,
-            modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
-        )
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-            SymbolTile("\uD83C\uDFB6", "Playlists", Modifier.weight(1f)) { ui.libraryOpen(LibraryView.Playlists) }
-            Spacer(Modifier.weight(2f))
-        }
         BrowseCategory.Section.entries.forEach { section ->
-            Text(
-                section.title,
-                style = MaterialTheme.typography.titleMedium,
-                color = LocalChrome.current.accent,
-                modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
-            )
-            BrowseCategory.entries.filter { it.section == section }.chunked(3).forEach { row ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-                    row.forEach { category ->
-                        CategoryTile(category, Modifier.weight(1f)) { ui.libraryOpen(LibraryView.Category(category)) }
-                    }
-                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
-                }
+            HomeSection(section.icon, section.title)
+            TileRows(BrowseCategory.entries.filter { it.section == section }) { category ->
+                ExploreTile(category.icon, category.title, Modifier.weight(1f)) { ui.libraryOpen(LibraryView.Category(category)) }
             }
+        }
+        HomeSection(PlayerIcons.MusicNote, "Other")
+        TileRows(listOf(Unit)) {
+            ExploreTile(LmsIcons.List, "Playlists", Modifier.weight(1f)) { ui.libraryOpen(LibraryView.Playlists) }
         }
         Spacer(Modifier.height(88.dp))
     }
 }
 
+/** Three tiles to a row, as lms-material's grid shows them on a phone. */
 @Composable
-private fun CategoryTile(category: BrowseCategory, modifier: Modifier, onClick: () -> Unit) =
-    SymbolTile(category.symbol, category.title, modifier, onClick)
-
-@Composable
-private fun SymbolTile(symbol: String, title: String, modifier: Modifier, onClick: () -> Unit) {
-    Column(
-        modifier.clip(MaterialTheme.shapes.medium).clickable(onClick = onClick).padding(vertical = 12.dp, horizontal = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            Modifier.size(64.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(symbol, fontSize = 30.sp)
+private fun <T> TileRows(items: List<T>, tile: @Composable RowScope.(T) -> Unit) {
+    items.chunked(3).forEach { row ->
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
+            row.forEach { tile(it) }
+            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
         }
-        Text(
-            title,
-            style = MaterialTheme.typography.bodyMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 8.dp),
-        )
     }
 }
 
-/** A symbol per entry; emoji keep the app free of an icon library. */
-private val BrowseCategory.symbol: String
+/** lms-material's header icons: By Artist and By Release (js/browse-functions.js). */
+private val BrowseCategory.Section.icon: ImageVector
     get() = when (this) {
-        BrowseCategory.AlbumArtists -> "\uD83E\uDDD1\u200D\uD83C\uDFA4" // singer
-        BrowseCategory.AllArtists -> "\uD83D\uDC65" // people
-        BrowseCategory.PopularArtists -> "\u2764\uFE0F"
-        BrowseCategory.NewArtists -> "\u2728"
-        BrowseCategory.RecentlyPlayed -> "\uD83D\uDD58"
-        BrowseCategory.Releases -> "\uD83D\uDCBF"
-        BrowseCategory.RandomReleases -> "\uD83C\uDFB2"
-        BrowseCategory.Compilations -> "\uD83D\uDCC0"
-        BrowseCategory.Works -> "\uD83C\uDFBC"
-        BrowseCategory.NewMusic -> "\uD83C\uDD95"
-        BrowseCategory.PopularAlbums -> "\uD83D\uDD25"
+        BrowseCategory.Section.Artists -> LmsIcons.Artist
+        BrowseCategory.Section.Releases -> LmsIcons.Release
+    }
+
+/** lms-material's icon for each My Music category (js/browse-resp.js, js/ui-settings.js). */
+private val BrowseCategory.icon: ImageVector
+    get() = when (this) {
+        BrowseCategory.AlbumArtists -> LmsIcons.AlbumArtist
+        BrowseCategory.AllArtists -> LmsIcons.Artist
+        BrowseCategory.PopularArtists -> LmsIcons.ArtistPopular
+        BrowseCategory.NewArtists -> LmsIcons.ArtistNew
+        BrowseCategory.RecentlyPlayed -> LmsIcons.ArtistRecent
+        BrowseCategory.Releases -> LmsIcons.Release
+        BrowseCategory.RandomReleases -> LmsIcons.DiceRelease
+        BrowseCategory.Compilations -> LmsIcons.AlbumMulti
+        BrowseCategory.Works -> LmsIcons.ClassicalWork
+        BrowseCategory.NewMusic -> PlayerIcons.NewReleases
+        BrowseCategory.PopularAlbums -> LmsIcons.PopularAlbum
     }
 
 /** Albums as a grid of covers; tap opens the album, the buttons play or add it. */
@@ -388,14 +366,17 @@ private fun AlbumGrid(state: UiState, ui: PlayerUi, view: LibraryView? = null) {
         if (items.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) { Text("Nothing here.", Modifier.padding(8.dp)) }
         }
-        items(items, key = { "${it.kind}-${it.id}" }) { item -> AlbumTile(item, ui) }
+        items(items, key = { "${it.kind}-${it.id}" }) { item -> AlbumTile(item, ui, state.groupDiscs == true) }
     }
 }
 
 @Composable
-private fun AlbumTile(item: LibraryItem, ui: PlayerUi) {
+private fun AlbumTile(item: LibraryItem, ui: PlayerUi, groupDiscs: Boolean) {
     Column(Modifier.padding(6.dp).clip(MaterialTheme.shapes.small).clickable { ui.libraryTap(item) }) {
-        Cover(ui.coverUrl(item, 300), ui.artworkAuthHeader(), Modifier.fillMaxWidth().aspectRatio(1f))
+        Box {
+            Cover(ui.coverUrl(item, 300), ui.artworkAuthHeader(), Modifier.fillMaxWidth().aspectRatio(1f))
+            CoverBadges(item, groupDiscs)
+        }
         Text(
             item.title,
             style = MaterialTheme.typography.bodyMedium,
@@ -499,7 +480,12 @@ private fun LibraryRow(item: LibraryItem, ui: PlayerUi) {
     val leading: (@Composable () -> Unit)? = if (item.kind == LibraryKind.Artist) {
         null
     } else {
-        { Thumb(ui.coverUrl(item), ui.artworkAuthHeader()) }
+        {
+            Box {
+                Thumb(ui.coverUrl(item), ui.artworkAuthHeader())
+                ListEmblem(item)
+            }
+        }
     }
     ListItem(
         headlineContent = { Text(prefix + item.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },

@@ -83,7 +83,7 @@ fun QueueContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
         state,
         ui,
         cover,
-        bottomBar = { MiniPlayer(state, ui, cover, PlayerIcons.LibraryMusic, "Browse", ui::openLibrary) },
+        bottomBar = { MiniPlayer(state, ui, cover, LmsIcons.LibraryMusicOutline, "Browse", ui::openLibrary) },
     ) {
         val repeat = ui.repeatState(state)
         SubToolbar(
@@ -116,8 +116,8 @@ fun QueueContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
             }
             if (status != null) {
                 ModeButton(
-                    icon = if (repeat == RepeatState.Track) PlayerIcons.RepeatOne else PlayerIcons.Repeat,
-                    symbol = if (repeat == RepeatState.DontStopTheMusic) "∞" else null,
+                    icon = repeat.icon,
+                    symbol = null,
                     on = repeat != RepeatState.Off,
                     caption = null,
                     description = repeat.label,
@@ -125,7 +125,7 @@ fun QueueContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
                     size = 24,
                 )
                 ModeButton(
-                    icon = PlayerIcons.Shuffle,
+                    icon = status.shuffle.icon,
                     symbol = null,
                     on = status.shuffle != ShuffleMode.Off,
                     caption = if (status.shuffle == ShuffleMode.Releases) "releases" else null,
@@ -135,7 +135,7 @@ fun QueueContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
                 )
             }
             IconButton(onClick = { confirmClear = true }, enabled = page != null && page.total > 0) {
-                Icon(PlayerIcons.PlaylistRemove, contentDescription = "Clear the queue")
+                Icon(LmsIcons.QueueClear, contentDescription = "Clear the queue")
             }
         }
         when {

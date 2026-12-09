@@ -37,6 +37,7 @@ import io.github.bakker.lyrion.core.offline.OfflineCatalog
 import io.github.bakker.lyrion.core.offline.OfflineCollection
 import io.github.bakker.lyrion.core.offline.OfflineKind
 import io.github.bakker.lyrion.core.offline.OfflineTrack
+import io.github.bakker.lyrion.core.rpc.BrowseCategory
 import io.github.bakker.lyrion.core.rpc.LibraryItem
 import io.github.bakker.lyrion.core.rpc.LibraryKind
 import io.github.bakker.lyrion.core.rpc.MusicInfo
@@ -101,6 +102,31 @@ class ScreenshotTest {
     }
 
     @Test fun browse() = shot("browse") { LibraryContent(playing.copy(screen = Screen.Library), Ui, greenCover) }
+
+    /** lms-material's cover badges: multi-disc, grouped (classical) and a Spotify album. */
+    @Test fun randomReleases() = shot("random-releases") {
+        LibraryContent(
+            playing.copy(
+                screen = Screen.Library,
+                libraryStack = listOf(LibraryView.Home, LibraryView.Category(BrowseCategory.RandomReleases)),
+                groupDiscs = true,
+                libraryItems = listOf(
+                    LibraryItem(LibraryKind.Album, "r1", "Live at Wembley '86", "Queen · 1992", "y1", discCount = 2),
+                    LibraryItem(LibraryKind.Album, "r2", "Fantasies & Delusions", "Billy Joel · 2001", "y2", groupCount = 8),
+                    LibraryItem(LibraryKind.Album, "r3", "Toen Was Geluk Heel Gewoon", "Various Artists", "y3", discCount = 2, service = "spotify"),
+                    LibraryItem(LibraryKind.Album, "r4", "Highway Song Live", "Blackfoot · 1982", "y4", service = "spotify"),
+                    LibraryItem(LibraryKind.Album, "r5", "Deceptive Bends", "10cc · 1977", "y5"),
+                    LibraryItem(LibraryKind.Album, "r6", "Love?", "Jennifer Lopez · 2011", "y6", service = "qobuz"),
+                ),
+            ),
+            Ui,
+            greenCover,
+        )
+    }
+
+    @Test fun myMusic() = shot("my-music") {
+        LibraryContent(playing.copy(screen = Screen.Library, libraryStack = listOf(LibraryView.Home, LibraryView.MyMusic)), Ui, greenCover)
+    }
 
     @Test fun trackInfo() = shot("track-info") { TrackInfoContent(playing.copy(screen = Screen.TrackInfo), Ui, greenCover) }
 
