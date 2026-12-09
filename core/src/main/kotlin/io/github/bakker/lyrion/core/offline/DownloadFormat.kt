@@ -10,10 +10,11 @@ package io.github.bakker.lyrion.core.offline
 
 /**
  * Download quality, as the choices of LMS's own "Bitrate Limiting" drop-down (Player > Audio):
- * no limit, or a maximum MP3 bitrate. [FOLLOW_PLAYER] takes whatever the phone's player is set to.
+ * no limit, or a maximum MP3 bitrate. [FOLLOW_PLAYER] takes the Wi-Fi streaming quality of Media
+ * quality (before Media quality, it followed the phone player's Bitrate Limiting in LMS).
  */
 object DownloadQuality {
-    /** Follow the phone player's Bitrate Limiting in LMS (playerpref maxBitrate). */
+    /** Follow Media quality's Wi-Fi streaming quality. */
     const val FOLLOW_PLAYER = -1
     const val NO_LIMIT = 0
 
@@ -22,7 +23,7 @@ object DownloadQuality {
 
     /** Every choice of the app's Download quality setting, with its label. */
     val CHOICES: List<Pair<Int, String>> =
-        listOf(FOLLOW_PLAYER to "Same as this phone's player", NO_LIMIT to "No limit") + LIMITS.map { it to "$it kbps" }
+        listOf(FOLLOW_PLAYER to "Same as Wi-Fi streaming", NO_LIMIT to "Lossless") + LIMITS.map { it to "$it kbps" }
 
     fun label(value: Int): String = CHOICES.firstOrNull { it.first == value }?.second ?: "$value kbps"
 

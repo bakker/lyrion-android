@@ -36,6 +36,7 @@ import io.github.bakker.lyrion.core.offline.LocalCopy
 import io.github.bakker.lyrion.core.offline.streamingInfo
 import io.github.bakker.lyrion.core.rpc.LmsClient
 import io.github.bakker.lyrion.core.rpc.pause
+import io.github.bakker.lyrion.core.rpc.setPlayerPref
 import io.github.bakker.lyrion.core.rpc.playingAndNextTrackIds
 import io.github.bakker.lyrion.core.rpc.setVolume
 import io.github.bakker.lyrion.core.slimproto.CommandPacket
@@ -61,8 +62,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -118,6 +121,7 @@ class LocalPlaybackService : Service() {
             onStreamDownloaded = { onStreamDownloaded() },
             networkSimulator = app.networkSimulator,
             resumeFrom = { playing -> resumeRequest(playing) },
+            onDownloadSpeed = { bytes, nanos -> app.mediaQuality.addSpeedSample(bytes, nanos) },
             // STMd goes out when the download finishes (see onStreamDownloaded). Sending it again
             // at the decoder's end of stream would arrive after LMS already sent the next track
             // and make it start streaming the one after that.
@@ -128,6 +132,11 @@ class LocalPlaybackService : Service() {
         startupTimestampNanos = System.nanoTime()
         // A simulated drop breaks the control connection too, like a real one would.
         removeDropListener = app.networkSimulator.onDrop { connection?.close() }
+        scope.launch {
+            // Media quality: give LMS the Bitrate Limiting for the network in use. LMS applies it
+            // when the next track starts streaming.
+            app.mediaQuality.status.map { it.active }.distinctUntilChanged().collect { applyQuality() }
+        }
         phoneVolume = PhoneVolume(this) { volume -> volumeToLms.value = volume }
         phoneVolume.start()
         scope.launch {
@@ -225,6 +234,11 @@ class LocalPlaybackService : Service() {
             try {
                 conn.write(SlimProtoCodec.hello(deviceId, reconnect, CAPABILITIES + "ModelName=${getString(R.string.app_name)}"))
                 AppLog.i(TAG, "Connected to $host as ${SlimProtoCodec.playerId(deviceId)}")
+                appliedLimit = null
+                launch {
+                    delay(1.seconds) // let LMS register a new player first
+                    applyQuality()
+                }
                 if (stateFlow.value == State.Disconnected) stateFlow.value = State.Stopped
                 while (isActive) {
                     val packet = conn.readPacket()
@@ -246,6 +260,24 @@ class LocalPlaybackService : Service() {
             // Reconnect quickly; LMS keeps the player's state for a reconnecting client.
             reconnect = true
             delay(1.seconds)
+        }
+    }
+
+    /** The Bitrate Limiting last given to LMS on this connection; null after (re)connecting. */
+    @Volatile
+    private var appliedLimit: Int? = null
+
+    private suspend fun applyQuality() {
+        val client = lms ?: return
+        if (connection == null) return
+        val kbps = app.mediaQuality.status.value.active.kbps
+        if (kbps == appliedLimit) return
+        try {
+            client.setPlayerPref(SlimProtoCodec.playerId(deviceId), "maxBitrate", kbps)
+            appliedLimit = kbps
+            AppLog.i(TAG, "Bitrate Limiting in LMS set to ${if (kbps == 0) "no limit" else "$kbps kbps"}")
+        } catch (e: IOException) {
+            AppLog.w(TAG, "Could not set Bitrate Limiting in LMS: ${e.message}")
         }
     }
 
