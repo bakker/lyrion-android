@@ -9,6 +9,8 @@
 package io.github.bakker.lyrion.app.ui
 
 import android.os.SystemClock
+import io.github.bakker.lyrion.core.quality.StreamQuality
+import io.github.bakker.lyrion.app.quality.MediaQualityStatus
 import io.github.bakker.lyrion.core.stream.NetworkProfile
 import io.github.bakker.lyrion.core.comet.CometClient
 import io.github.bakker.lyrion.core.comet.liveOrPoll
@@ -98,7 +100,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class Screen { Setup, Players, NowPlaying, Queue, Library, TrackInfo, BugReport, Settings, InterfaceSettings, PlayerSettings, WebSettings, RemoteAccess }
+enum class Screen { Setup, Players, NowPlaying, Queue, Library, TrackInfo, BugReport, Settings, InterfaceSettings, PlayerSettings, WebSettings, RemoteAccess, MediaQuality }
 
 /** The screens framed by the player drawer and top bar, between which the player stays followed. */
 val PLAYER_SCREENS = setOf(Screen.NowPlaying, Screen.Queue, Screen.Library, Screen.TrackInfo)
@@ -198,6 +200,11 @@ data class UiState(
     val downloadWaiting: String? = null,
     val downloadOverMobile: Boolean = false,
     val downloadQuality: Int = DownloadQuality.FOLLOW_PLAYER,
+    /** Media quality: the settings, and what is in use now. */
+    val wifiQuality: StreamQuality = StreamQuality.Lossless,
+    val cellularQuality: StreamQuality = StreamQuality.Automatic,
+    val autoAdjustQuality: Boolean = true,
+    val qualityStatus: MediaQualityStatus? = null,
     /** The server could not be reached, and the app went to the offline player instead. */
     val serverUnreachable: Boolean = false,
 ) {
@@ -242,6 +249,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
             remoteMode = app.remote.mode,
             downloadOverMobile = app.settings.downloadOverMobile,
             downloadQuality = app.settings.downloadQuality,
+            wifiQuality = app.settings.wifiQuality,
+            cellularQuality = app.settings.cellularQuality,
+            autoAdjustQuality = app.settings.autoAdjustQuality,
         ),
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -266,6 +276,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         if (saved != null) connect(saved) else discover()
         // Home Wi-Fi to mobile data and back: in Auto the route may change under a live connection.
         viewModelScope.launch { app.remote.generation.drop(1).collect { reroute() } }
+        viewModelScope.launch { app.mediaQuality.status.collect { q -> _state.update { it.copy(qualityStatus = q) } } }
         viewModelScope.launch {
             app.offline.catalog.collect { c ->
                 _state.update { it.copy(offline = c) }
@@ -386,6 +397,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         app.settings.downloadOverMobile = enabled
         _state.update { it.copy(downloadOverMobile = enabled) }
         if (app.offline.catalog.value.pending.isNotEmpty()) app.offline.schedule(restart = true)
+    }
+
+    fun openMediaQuality() {
+        _state.update { it.copy(downloadQuality = app.settings.downloadQuality, screen = Screen.MediaQuality) }
+    }
+
+    fun closeMediaQuality() {
+        _state.update { it.copy(screen = Screen.Settings) }
+    }
+
+    fun setWifiQuality(q: StreamQuality) {
+        app.settings.wifiQuality = q
+        _state.update { it.copy(wifiQuality = q) }
+        app.mediaQuality.settingsChanged()
+    }
+
+    fun setCellularQuality(q: StreamQuality) {
+        app.settings.cellularQuality = q
+        _state.update { it.copy(cellularQuality = q) }
+        app.mediaQuality.settingsChanged()
+    }
+
+    fun setAutoAdjustQuality(enabled: Boolean) {
+        app.settings.autoAdjustQuality = enabled
+        _state.update { it.copy(autoAdjustQuality = enabled) }
+        app.mediaQuality.settingsChanged()
     }
 
     fun setDownloadQuality(value: Int) {
@@ -724,7 +761,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
 
     /** Application settings: the server, this phone as a player, calls and the app itself. */
     fun openSettings() {
-        _state.update { it.copy(screen = Screen.Settings) }
+        _state.update { it.copy(downloadQuality = app.settings.downloadQuality, screen = Screen.Settings) }
     }
 
     override fun openApplicationSettings() = openSettings()

@@ -13,6 +13,7 @@ import io.github.bakker.lyrion.app.offline.OfflineStore
 import android.app.Application
 import android.util.Log
 import io.github.bakker.lyrion.app.data.SettingsStore
+import io.github.bakker.lyrion.app.quality.MediaQualityController
 import io.github.bakker.lyrion.app.playback.CarPower
 import io.github.bakker.lyrion.app.playback.PlaybackHub
 import io.github.bakker.lyrion.app.remote.RemoteAccess
@@ -52,7 +53,12 @@ class LyrionApp : Application() {
         val on = settings.developerOptions
         networkSimulator.profile = if (on) settings.simulatedNetwork else NetworkProfile.Off
         networkSimulator.dropPeriodically(if (on && settings.simulatedDrops) 120 else null)
+        if (::mediaQuality.isInitialized) mediaQuality.settingsChanged()
     }
+
+    /** Streaming quality for the network in use; the phone's player gives it to LMS. */
+    lateinit var mediaQuality: MediaQualityController
+        private set
 
     lateinit var settings: SettingsStore
         private set
@@ -78,6 +84,7 @@ class LyrionApp : Application() {
         super.onCreate()
         settings = SettingsStore(this)
         applyNetworkSimulation()
+        mediaQuality = MediaQualityController(this, settings, networkSimulator)
         crashStore = CrashStore(filesDir.resolve("crash")).also { it.install(AppLog.buffer) }
         AppLog.i("App", "Started ${BuildConfig.VERSION_NAME} (${BuildConfig.BUILD_TYPE})")
         remote = RemoteAccess(this, settings)

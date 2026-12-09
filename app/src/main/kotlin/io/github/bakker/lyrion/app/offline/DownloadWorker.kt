@@ -28,9 +28,7 @@ import io.github.bakker.lyrion.core.offline.DownloadFormat
 import io.github.bakker.lyrion.core.offline.DownloadQuality
 import io.github.bakker.lyrion.core.offline.DownloadRefusedException
 import io.github.bakker.lyrion.core.offline.TrackDownloader
-import io.github.bakker.lyrion.core.offline.playerBitrateLimit
 import io.github.bakker.lyrion.core.rpc.LmsClient
-import io.github.bakker.lyrion.core.slimproto.SlimProtoCodec
 import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -60,11 +58,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         try {
             store.refreshPlaylists(lms)
             val limit = when (val q = app.settings.downloadQuality) {
-                DownloadQuality.FOLLOW_PLAYER -> try {
-                    lms.playerBitrateLimit(SlimProtoCodec.playerId(app.settings.deviceId))
-                } catch (e: IOException) {
-                    DownloadQuality.NO_LIMIT
-                }
+                // Downloads mostly run on Wi-Fi, so they follow its streaming quality, not the
+                // Bitrate Limiting in LMS, which now changes with the network.
+                DownloadQuality.FOLLOW_PLAYER -> app.mediaQuality.downloadLimitFollowingWifi()
                 else -> q
             }
             val downloader = TrackDownloader()

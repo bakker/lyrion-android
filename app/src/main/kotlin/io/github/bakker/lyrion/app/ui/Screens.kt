@@ -493,6 +493,11 @@ fun SettingsScreen(
                     )
                 },
             )
+            ListItem(
+                headlineContent = { Text("Media quality") },
+                supportingContent = { Text(state.mediaQualitySummary()) },
+                modifier = Modifier.clickable(onClick = vm::openMediaQuality),
+            )
             if (state.developerOptions && state.simulatedNetwork != NetworkProfile.Off) {
                 Text(
                     "Simulating a poor network (developer options).",
