@@ -41,6 +41,11 @@ data class OfflineTrack(
     val bytes: Long = 0,
     /** The bitrate limit it was downloaded with, 0 for no limit. */
     val limitKbps: Int = 0,
+    /** ReplayGain from the file's tags, in dB: the track's, and its album's. */
+    val replayGain: Double? = null,
+    val albumReplayGain: Double? = null,
+    /** False for tracks taken offline before ReplayGain was kept: fetched again when online. */
+    val gainKnown: Boolean = false,
 ) {
     val isDownloaded: Boolean get() = file != null
 }
@@ -116,6 +121,19 @@ data class OfflineCatalog(
         return copy(tracks = tracks + (trackId to t.copy(file = file, bytes = bytes, limitKbps = limitKbps)))
     }
 
+    /** Tracks whose ReplayGain was never fetched (taken offline by an older version). */
+    val withoutGain: List<OfflineTrack> get() = tracks.values.filter { !it.gainKnown }
+
+    /** Takes the ReplayGain of [fresh] tracks (same ids, from LMS) into the catalog. */
+    fun withGains(fresh: List<OfflineTrack>): OfflineCatalog {
+        val updated = tracks.toMutableMap()
+        fresh.filter { it.gainKnown }.forEach { f ->
+            val t = updated[f.id] ?: return@forEach
+            updated[f.id] = t.copy(replayGain = f.replayGain, albumReplayGain = f.albumReplayGain, gainKnown = true)
+        }
+        return copy(tracks = updated)
+    }
+
     /** Files of downloaded tracks that are not in [other]: what to delete after going from this to [other]. */
     fun filesNotIn(other: OfflineCatalog): List<String> {
         val keep = other.tracks.values.mapNotNull { it.file }.toSet()
@@ -171,6 +189,9 @@ data class OfflineCatalog(
                             t.file?.let { put("file", it) }
                             put("bytes", t.bytes)
                             put("limit", t.limitKbps)
+                            t.replayGain?.let { put("gain", it) }
+                            t.albumReplayGain?.let { put("albumGain", it) }
+                            put("gainKnown", t.gainKnown)
                         },
                     )
                 }
@@ -209,6 +230,9 @@ data class OfflineCatalog(
                     file = t.str("file"),
                     bytes = t.str("bytes")?.toLongOrNull() ?: 0,
                     limitKbps = t.str("limit")?.toIntOrNull() ?: 0,
+                    replayGain = t.str("gain")?.toDoubleOrNull(),
+                    albumReplayGain = t.str("albumGain")?.toDoubleOrNull(),
+                    gainKnown = t.str("gainKnown") == "true",
                 )
             }.associateBy { it.id }
             return OfflineCatalog(collections, tracks)

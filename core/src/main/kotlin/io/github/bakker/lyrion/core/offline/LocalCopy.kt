@@ -39,13 +39,18 @@ object LocalCopy {
         Next,
         /** The player was stopped by LMS (a new track chosen, a seek): the stream is the current track. */
         AfterStop,
-        /** Anything else, such as the next track arriving after the last one ran out: stream it. */
+        /**
+         * The playing track ran out before the next one came (a slow connection): the stream is the
+         * next track, as with [Next].
+         */
+        AfterEnd,
+        /** Anything else, such as a stream while another is still queued: stream it. */
         Unclear,
     }
 
     /** The track id to play from the phone, and where in it to start; null to play the stream. */
     fun pick(info: StreamingInfo, moment: Moment): Pair<String, Double>? = when (moment) {
-        Moment.Next -> {
+        Moment.Next, Moment.AfterEnd -> {
             val id = if (info.repeatTrack) info.trackIds.getOrNull(0) else info.trackIds.getOrNull(1)
             id?.let { it to 0.0 }
         }

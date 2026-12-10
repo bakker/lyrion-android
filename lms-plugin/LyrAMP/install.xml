@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<extension>
+	<id>8F3B2C1E-5D7A-4E9B-A6C4-2B1D0E9F7A35</id>
+	<name>PLUGIN_LYRAMP</name>
+	<module>Plugins::LyrAMP::Plugin</module>
+	<version>1.0.0</version>
+	<description>PLUGIN_LYRAMP_DESC</description>
+	<creator>LyrAMP</creator>
+	<homepageURL>https://github.com/bakker/lyrion-android</homepageURL>
+	<category>tools</category>
+	<defaultState>enabled</defaultState>
+	<type>2</type>
+	<targetApplication>
+		<id>Lyrion Music Server</id>
+		<minVersion>8.0</minVersion>
+		<maxVersion>*</maxVersion>
+	</targetApplication>
+</extension>

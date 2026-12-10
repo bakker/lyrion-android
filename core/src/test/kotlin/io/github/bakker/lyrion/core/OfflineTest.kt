@@ -141,7 +141,7 @@ class OfflineTest {
         val tracks = OfflineSource.parse(r, "playlisttracks_loop")
         assertEquals(1, tracks.size)
         val one = tracks.single()
-        assertEquals(OfflineTrack("12", "One", "A", "B", "4", 200.5, 3, null, "ab12", "flc", 905), one)
+        assertEquals(OfflineTrack("12", "One", "A", "B", "4", 200.5, 3, null, "ab12", "flc", 905, gainKnown = true), one)
     }
 
     // --- Downloading -----------------------------------------------------------------------------
@@ -220,6 +220,8 @@ class LocalCopyTest {
     @Test fun nextTrackIsTheOneAfterTheCurrent() {
         val i = info("""{"time":"201.2","playlist repeat":0,"playlist_loop":[{"id":5},{"id":9}]}""")
         assertEquals("9" to 0.0, io.github.bakker.lyrion.core.offline.LocalCopy.pick(i, io.github.bakker.lyrion.core.offline.LocalCopy.Moment.Next))
+        // The track ran out before the next stream came: that stream is still the next track.
+        assertEquals("9" to 0.0, io.github.bakker.lyrion.core.offline.LocalCopy.pick(i, io.github.bakker.lyrion.core.offline.LocalCopy.Moment.AfterEnd))
     }
 
     @Test fun repeatTrackRepeatsTheCurrent() {

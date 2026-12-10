@@ -1,0 +1,5 @@
+PLUGIN_LYRAMP
+	EN	LyrAMP helper
+
+PLUGIN_LYRAMP_DESC
+	EN	Lets the LyrAMP Android app record tracks played offline on the phone: their play count and last played time are updated when the phone reaches the server again.

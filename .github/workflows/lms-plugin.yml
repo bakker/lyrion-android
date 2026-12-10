@@ -1,0 +1,40 @@
+name: LMS plugin
+
+# Builds the LyrAMP helper plugin for LMS and, on main, publishes it as the "lms-plugin" release,
+# which is the repository LMS installs and updates it from (see lms-plugin/README.md).
+on:
+  push:
+    paths: ["lms-plugin/**", ".github/workflows/lms-plugin.yml"]
+  pull_request:
+    paths: ["lms-plugin/**", ".github/workflows/lms-plugin.yml"]
+
+jobs:
+  plugin:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Perl syntax check
+        run: |
+          mkdir -p "$RUNNER_TEMP/stub/Slim/Plugin" "$RUNNER_TEMP/stub/Slim/Utils" "$RUNNER_TEMP/stub/Slim/Control"
+          echo 'package Slim::Plugin::Base; sub initPlugin {} 1;' > "$RUNNER_TEMP/stub/Slim/Plugin/Base.pm"
+          echo 'package Slim::Control::Request; 1;' > "$RUNNER_TEMP/stub/Slim/Control/Request.pm"
+          echo 'package Slim::Utils::Log; sub addLogCategory { bless {} } 1;' > "$RUNNER_TEMP/stub/Slim/Utils/Log.pm"
+          perl -I"$RUNNER_TEMP/stub" -e 'package main; use constant INFOLOG => 0; require "./lms-plugin/LyrAMP/Plugin.pm"; print "ok\n"'
+
+      - name: Build
+        run: lms-plugin/build.sh "https://github.com/${{ github.repository }}/releases/download/lms-plugin"
+
+      - name: Publish (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete lms-plugin --yes --cleanup-tag || true
+          gh release create lms-plugin lms-plugin/dist/LyrAMP.zip lms-plugin/dist/repo.xml \
+            --target "$GITHUB_SHA" \
+            --title "LyrAMP helper plugin for LMS" \
+            --latest=false \
+            --notes "Add https://github.com/${{ github.repository }}/releases/download/lms-plugin/repo.xml under Additional Repositories in LMS's Manage Plugins settings. See lms-plugin/README.md."
