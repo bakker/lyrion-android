@@ -389,10 +389,14 @@ class LocalPlaybackService : Service() {
                     player.readyForPlaybackOrBuffering && player.queuedAhead == 0 -> LocalCopy.Moment.Next
                     player.readyForPlaybackOrBuffering -> LocalCopy.Moment.Unclear
                     stoppedByLms -> LocalCopy.Moment.AfterStop
+                    // The track ran out first (the next stream came late): this is the next one.
+                    endedByItself -> LocalCopy.Moment.AfterEnd
                     else -> LocalCopy.Moment.Unclear
                 }
                 stoppedByLms = false
+                endedByItself = false
                 val local = moment?.let { localCopy(it) }
+                if (local == null) AppLog.i(TAG, "Streaming the track from LMS (${moment?.name ?: "direct stream"})")
                 if (local != null) {
                     player.playFile(local.first, local.second, command.replayGain, command.autoStart)
                     // As if the stream had arrived in full at once: LMS can send the next track.
@@ -485,6 +489,7 @@ class LocalPlaybackService : Service() {
      */
     private suspend fun localCopy(moment: LocalCopy.Moment): Pair<Uri, Long>? {
         if (app.offline.catalog.value.downloadedCount == 0) return null
+        if (moment == LocalCopy.Moment.Unclear) return null
         val client = lms ?: return null
         val info = withTimeoutOrNull(2_500) {
             try {
@@ -493,13 +498,25 @@ class LocalPlaybackService : Service() {
                 AppLog.w(TAG, "Could not ask which track is streamed: ${e.message}")
                 null
             }
-        } ?: return null
-        val (trackId, _) = LocalCopy.pick(info, moment) ?: return null
-        val track = app.offline.catalog.value.tracks[trackId] ?: return null
+        }
+        val trackId = if (info != null) {
+            LocalCopy.pick(info, moment)?.first
+        } else if (moment != LocalCopy.Moment.AfterStop) {
+            // No answer in time (a slow connection): the next track is known from the queue.
+            currentLmsIndex()?.let { i -> queue?.next(i) }?.let { queue?.trackIds?.getOrNull(it) }
+                .also { AppLog.i(TAG, "LMS did not say which track it streams; taking the next one in its queue") }
+        } else {
+            AppLog.i(TAG, "LMS did not say which track it streams in time")
+            null
+        }
+        val track = trackId?.let { app.offline.catalog.value.tracks[it] } ?: return null
         val file = app.offline.file(track) ?: return null
-        AppLog.i(TAG, "Playing the downloaded copy instead of the stream")
+        AppLog.i(TAG, "Playing the downloaded copy instead of the stream (${moment.name})")
         return Uri.fromFile(file) to file.length()
     }
+
+    /** The playing track ran out by itself (not stopped by LMS) and nothing came after it yet. */
+    private var endedByItself = false
 
     /**
      * LMS switches the audio outputs off when the player is switched off, and on again when it is
@@ -609,6 +626,8 @@ class LocalPlaybackService : Service() {
         sentTrackStartStatus = false
         sentBufferReady = false
         if (streamEnded) {
+            endedByItself = true
+            AppLog.i(TAG, "Track ended with nothing queued after it")
             sendDecoderReadyNow()
             sendStatus(StatusType.AudioUnderrun)
             // The track ran out with nothing after it, while LMS's queue goes on: normally LMS
@@ -699,6 +718,12 @@ class LocalPlaybackService : Service() {
         return q.index?.let { q.advance(it, player.advances - queueAdvances) }
     }
 
+    /** The track LMS has as playing is on the phone. */
+    private fun currentIsDownloaded(): Boolean {
+        val id = currentLmsIndex()?.let { queue?.trackIds?.getOrNull(it) } ?: return false
+        return app.offline.catalog.value.isDownloaded(id)
+    }
+
     /** Reads LMS's queue shortly after a track starts, once LMS has moved on to it. */
     private fun refreshQueueSoon() {
         queueJob?.cancel()
@@ -758,10 +783,18 @@ class LocalPlaybackService : Service() {
             AppLog.i(TAG, "Out of reach of LMS ($why), and nothing after it is downloaded")
             return
         }
-        AppLog.i(TAG, "Out of reach of LMS ($why): going on with the downloaded tracks")
+        AppLog.i(TAG, "Going on with the downloaded tracks: $why")
         stoppedByLms = false
         player.stop()
         app.offlinePlayer.takeOver(playerId, plan, if (plan.first().lmsIndex == from) positionMs else 0, q.shuffle != 0, q.repeat)
+        if (!linkDown()) {
+            // LMS can still be reached: pause it where it was, and let it take over again at
+            // the next track change, as after a reconnection.
+            scope.launch {
+                lms?.let { client -> runCatching { client.pause(playerId) } }
+                app.handover.serverBack(true)
+            }
+        }
     }
 
     /** LMS took the lead again: the offline player stops standing in for this player. */
@@ -825,7 +858,7 @@ class LocalPlaybackService : Service() {
         var since = 0L
         while (isActive) {
             delay(1.seconds)
-            val stalled = player.isBuffering && linkDown() && !handingOver()
+            val stalled = player.isBuffering && !handingOver() && (linkDown() || currentIsDownloaded())
             if (!stalled) {
                 since = 0
                 continue
@@ -835,7 +868,7 @@ class LocalPlaybackService : Service() {
             if (now - since < STALL_MS) continue
             since = 0
             val index = currentLmsIndex() ?: continue
-            handOver(index, player.positionMs, "the stream stalled")
+            handOver(index, player.positionMs, if (linkDown()) "the stream stalled" else "the stream stalled; the phone has the track")
         }
     }
 

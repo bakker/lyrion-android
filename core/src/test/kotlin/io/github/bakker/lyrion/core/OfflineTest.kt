@@ -220,6 +220,8 @@ class LocalCopyTest {
     @Test fun nextTrackIsTheOneAfterTheCurrent() {
         val i = info("""{"time":"201.2","playlist repeat":0,"playlist_loop":[{"id":5},{"id":9}]}""")
         assertEquals("9" to 0.0, io.github.bakker.lyrion.core.offline.LocalCopy.pick(i, io.github.bakker.lyrion.core.offline.LocalCopy.Moment.Next))
+        // The track ran out before the next stream came: that stream is still the next track.
+        assertEquals("9" to 0.0, io.github.bakker.lyrion.core.offline.LocalCopy.pick(i, io.github.bakker.lyrion.core.offline.LocalCopy.Moment.AfterEnd))
     }
 
     @Test fun repeatTrackRepeatsTheCurrent() {
