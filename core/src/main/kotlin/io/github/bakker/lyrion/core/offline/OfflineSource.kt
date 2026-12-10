@@ -20,9 +20,9 @@ import kotlinx.serialization.json.contentOrNull
 
 /**
  * Tags for downloading: a artist, l album, e album id, c cover id, d duration, t track number,
- * i disc, o content type, r bitrate, x remote.
+ * i disc, o content type, r bitrate, x remote, Y ReplayGain, X album ReplayGain.
  */
-private const val OFFLINE_TAGS = "tags:aledctiorx"
+private const val OFFLINE_TAGS = "tags:aledctiorxYX"
 
 /** What can be taken offline from the library. */
 fun LibraryItem.offlineKind(): OfflineKind? = when (kind) {
@@ -67,6 +67,9 @@ object OfflineSource {
                 coverId = t.str("coverid")?.takeIf { it.isNotBlank() && it != "0" },
                 type = t.str("type")?.takeIf { it.isNotBlank() },
                 bitrateKbps = DownloadFormat.parseBitrate(t.str("bitrate")),
+                replayGain = t.str("replay_gain")?.toDoubleOrNull(),
+                albumReplayGain = t.str("album_replay_gain")?.toDoubleOrNull(),
+                gainKnown = true,
             )
         }
 

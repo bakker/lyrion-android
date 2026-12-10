@@ -141,7 +141,7 @@ class OfflineTest {
         val tracks = OfflineSource.parse(r, "playlisttracks_loop")
         assertEquals(1, tracks.size)
         val one = tracks.single()
-        assertEquals(OfflineTrack("12", "One", "A", "B", "4", 200.5, 3, null, "ab12", "flc", 905), one)
+        assertEquals(OfflineTrack("12", "One", "A", "B", "4", 200.5, 3, null, "ab12", "flc", 905, gainKnown = true), one)
     }
 
     // --- Downloading -----------------------------------------------------------------------------
