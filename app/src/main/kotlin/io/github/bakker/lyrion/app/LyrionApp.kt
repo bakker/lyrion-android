@@ -8,6 +8,7 @@
 
 package io.github.bakker.lyrion.app
 
+import io.github.bakker.lyrion.app.offline.HandoverController
 import io.github.bakker.lyrion.app.offline.OfflinePlayer
 import io.github.bakker.lyrion.app.offline.OfflineStore
 import android.app.Application
@@ -84,6 +85,9 @@ class LyrionApp : Application(), SingletonImageLoader.Factory {
         private set
     lateinit var offlinePlayer: OfflinePlayer
         private set
+
+    /** The phone player handing its queue to the offline player when coverage drops, and back. */
+    val handover = HandoverController()
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     override fun onCreate() {
@@ -95,10 +99,14 @@ class LyrionApp : Application(), SingletonImageLoader.Factory {
         AppLog.i("App", "Started ${BuildConfig.VERSION_NAME} (${BuildConfig.BUILD_TYPE})")
         remote = RemoteAccess(this, settings)
         offline = OfflineStore(this, settings)
-        offlinePlayer = OfflinePlayer(this, offline)
+        offlinePlayer = OfflinePlayer(this, offline, settings, handover)
         // Downloads that were waiting when the app last stopped carry on.
         if (offline.catalog.value.pending.isNotEmpty()) offline.schedule()
         appScope.launch { offline.catalog.collect { offlinePlayer.dropMissing() } }
+        // Notification, lock screen and Auto follow the offline player while it stands in for the
+        // phone player, and go back with it, even with the app closed.
+        appScope.launch { handover.active.collect { if (it != null) playback.offline.value = true } }
+        appScope.launch { handover.returned.collect { playback.offline.value = false } }
         // Android Auto connects or disconnects: switch the phone's own player on or off.
         CarPower(this, appScope).start()
         // When the route changes (home Wi-Fi to mobile data in Auto), notification and car

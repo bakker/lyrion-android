@@ -134,6 +134,14 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean(KEY_DL_MIGRATED, false)
         set(value) = prefs.edit { putBoolean(KEY_DL_MIGRATED, value) }
 
+    /**
+     * The phone player's ReplayGain setting in LMS (0 off, 1 track, 2 album, 3 smart), kept from
+     * the last connection so the phone applies it the same way when playing without the server.
+     */
+    var replayGainMode: Int
+        get() = prefs.getInt(KEY_REPLAY_GAIN, 0)
+        set(value) = prefs.edit { putInt(KEY_REPLAY_GAIN, value) }
+
     /** Media quality: streaming quality on Wi-Fi (unmetered networks). */
     var wifiQuality: StreamQuality
         get() = StreamQuality.fromName(prefs.getString(KEY_WIFI_QUALITY, null), StreamQuality.Lossless)
@@ -158,6 +166,7 @@ class SettingsStore(context: Context) {
     private companion object {
         const val KEY_HOST = "server_host"
         const val KEY_WIFI_QUALITY = "wifi_quality"
+        const val KEY_REPLAY_GAIN = "replay_gain_mode"
         const val KEY_DL_MIGRATED = "download_quality_migrated"
         const val KEY_CELLULAR_QUALITY = "cellular_quality"
         const val KEY_AUTO_ADJUST = "auto_adjust_quality"

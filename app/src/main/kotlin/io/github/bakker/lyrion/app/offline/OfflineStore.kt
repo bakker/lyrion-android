@@ -20,7 +20,12 @@ import io.github.bakker.lyrion.app.data.SettingsStore
 import io.github.bakker.lyrion.core.offline.OfflineCatalog
 import io.github.bakker.lyrion.core.offline.OfflineCollection
 import io.github.bakker.lyrion.core.offline.OfflineKind
+import io.github.bakker.lyrion.core.offline.OfflinePlay
 import io.github.bakker.lyrion.core.offline.OfflineTrack
+import io.github.bakker.lyrion.core.offline.PlayLog
+import io.github.bakker.lyrion.core.offline.RecordResult
+import io.github.bakker.lyrion.core.offline.hasPlayRecorder
+import io.github.bakker.lyrion.core.offline.recordPlay
 import io.github.bakker.lyrion.core.offline.offlineTracks
 import io.github.bakker.lyrion.core.rpc.LibraryItem
 import io.github.bakker.lyrion.core.rpc.LmsClient
@@ -140,6 +145,87 @@ class OfflineStore(private val context: Context, private val settings: SettingsS
                 if (c.contains(OfflineKind.Playlist, p.id)) c.put(p.copy(trackIds = tracks.map { it.id }), tracks) else c
             }
             AppLog.i(TAG, "A downloaded playlist changed on the server; now ${tracks.size} track(s)")
+        }
+    }
+
+    /**
+     * Fetches the ReplayGain of tracks taken offline before it was kept: once per collection
+     * that has any, as LMS gives it for a whole playlist or album in one request.
+     */
+    suspend fun fillGains(lms: LmsClient) {
+        val c = catalog.value
+        val missing = c.withoutGain.map { it.id }.toSet()
+        if (missing.isEmpty()) return
+        for (collection in c.collections.filter { col -> col.trackIds.any { it in missing } }) {
+            val fresh = try {
+                lms.offlineTracks(collection.kind, collection.id)
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Could not fetch ReplayGain: ${e.message}")
+                return
+            }
+            update { it.withGains(fresh) }
+        }
+        AppLog.i(TAG, "ReplayGain fetched for tracks downloaded earlier")
+    }
+
+    // --- Plays LMS did not see ------------------------------------------------------------------
+
+    private val playsFile = File(context.noBackupFilesDir, "offline-plays.json")
+    private val playsMutex = Mutex()
+
+    /** Plays from the phone's own files waiting to be recorded in LMS. */
+    val pendingPlays = MutableStateFlow(loadPlays())
+
+    /** False once LMS was found without the LyrAMP helper plugin; null while unknown. */
+    val hasPlayRecorder = MutableStateFlow<Boolean?>(null)
+
+    private fun loadPlays(): List<OfflinePlay> =
+        if (playsFile.exists()) PlayLog.fromJson(runCatching { playsFile.readText() }.getOrDefault("")) else emptyList()
+
+    /** Keeps a play of [trackId] (now) for LMS's play count. */
+    suspend fun addPlay(trackId: String) {
+        playsMutex.withLock {
+            val plays = pendingPlays.value + OfflinePlay(trackId, System.currentTimeMillis() / 1000)
+            pendingPlays.value = plays
+            withContext(Dispatchers.IO) { playsFile.writeText(PlayLog.toJson(plays)) }
+        }
+    }
+
+    /**
+     * Records the waiting plays in LMS through the LyrAMP helper plugin. Without the plugin they
+     * are kept, so installing it later still brings them in.
+     */
+    suspend fun sendPlays(lms: LmsClient) {
+        if (pendingPlays.value.isEmpty()) return
+        playsMutex.withLock {
+            val installed = try {
+                lms.hasPlayRecorder()
+            } catch (e: IOException) {
+                return
+            }
+            hasPlayRecorder.value = installed
+            if (!installed) {
+                AppLog.i(TAG, "${pendingPlays.value.size} offline play(s) wait for the LyrAMP helper plugin in LMS")
+                return
+            }
+            val left = pendingPlays.value.toMutableList()
+            var sent = 0
+            while (left.isNotEmpty()) {
+                val result = try {
+                    lms.recordPlay(left.first())
+                } catch (e: IOException) {
+                    AppLog.w(TAG, "Recording offline plays stopped: ${e.message}")
+                    break
+                }
+                if (result == RecordResult.Later) break
+                if (result == RecordResult.Recorded) sent++
+                left.removeAt(0)
+            }
+            pendingPlays.value = left
+            withContext(Dispatchers.IO) {
+                if (left.isEmpty()) playsFile.delete() else playsFile.writeText(PlayLog.toJson(left))
+            }
+            if (sent > 0) AppLog.i(TAG, "Recorded $sent offline play(s) in LMS")
         }
     }
 

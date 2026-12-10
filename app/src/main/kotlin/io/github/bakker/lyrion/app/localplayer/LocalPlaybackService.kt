@@ -23,6 +23,7 @@ import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
@@ -32,14 +33,19 @@ import io.github.bakker.lyrion.app.AppLog
 import io.github.bakker.lyrion.app.LyrionApp
 import io.github.bakker.lyrion.app.R
 import io.github.bakker.lyrion.app.ui.MainActivity
+import io.github.bakker.lyrion.core.offline.DownloadQuality
+import io.github.bakker.lyrion.core.offline.Handover
+import io.github.bakker.lyrion.core.offline.LmsQueue
 import io.github.bakker.lyrion.core.offline.LocalCopy
+import io.github.bakker.lyrion.core.offline.lmsQueue
+import io.github.bakker.lyrion.core.offline.playerBitrateLimit
+import io.github.bakker.lyrion.core.offline.replayGainMode
 import io.github.bakker.lyrion.core.offline.streamingInfo
 import io.github.bakker.lyrion.core.rpc.LmsClient
 import io.github.bakker.lyrion.core.rpc.pause
-import io.github.bakker.lyrion.core.rpc.setPlayerPref
-import io.github.bakker.lyrion.core.offline.DownloadQuality
-import io.github.bakker.lyrion.core.offline.playerBitrateLimit
+import io.github.bakker.lyrion.core.rpc.playQueueIndex
 import io.github.bakker.lyrion.core.rpc.playingAndNextTrackIds
+import io.github.bakker.lyrion.core.rpc.setPlayerPref
 import io.github.bakker.lyrion.core.rpc.setVolume
 import io.github.bakker.lyrion.core.slimproto.CommandPacket
 import io.github.bakker.lyrion.core.slimproto.PlayerReport
@@ -53,6 +59,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.DurationUnit
 import kotlin.time.toDuration
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -132,6 +139,8 @@ class LocalPlaybackService : Service() {
             onMetadataReceived = { title, artworkUri -> onMetadataReceived(title, artworkUri) },
         )
         startupTimestampNanos = System.nanoTime()
+        app.handover.resync = { index, trackId -> resync(index, trackId) }
+        watchForStalls()
         // A simulated drop breaks the control connection too, like a real one would.
         removeDropListener = app.networkSimulator.onDrop { connection?.close() }
         scope.launch {
@@ -191,6 +200,8 @@ class LocalPlaybackService : Service() {
             conn?.close()
         }
         removeDropListener()
+        app.handover.resync = null
+        app.handover.serverBack(false)
         phoneVolume.stop()
         player.release()
         scope.cancel()
@@ -232,6 +243,8 @@ class LocalPlaybackService : Service() {
                 continue
             }
             connection = conn
+            lastPacketAt = SystemClock.elapsedRealtime()
+            connectedAt = lastPacketAt
             takePhoneVolume = true
             try {
                 conn.write(SlimProtoCodec.hello(deviceId, reconnect, CAPABILITIES + "ModelName=${getString(R.string.app_name)}"))
@@ -240,10 +253,12 @@ class LocalPlaybackService : Service() {
                 launch {
                     delay(1.seconds) // let LMS register a new player first
                     applyQuality()
+                    afterConnect()
                 }
                 if (stateFlow.value == State.Disconnected) stateFlow.value = State.Stopped
                 while (isActive) {
                     val packet = conn.readPacket()
+                    lastPacketAt = SystemClock.elapsedRealtime()
                     val command = try {
                         SlimProtoCodec.parse(packet, slimprotoAddress?.first ?: host)
                     } catch (e: IllegalArgumentException) {
@@ -258,6 +273,7 @@ class LocalPlaybackService : Service() {
                 statusUpdateJob?.cancel()
                 conn.close()
                 if (connection === conn) connection = null
+                app.handover.serverBack(false)
             }
             // Reconnect quickly; LMS keeps the player's state for a reconnecting client.
             reconnect = true
@@ -352,12 +368,23 @@ class LocalPlaybackService : Service() {
             is CommandPacket.Continue -> if (player.readyForPlaybackOrBuffering) player.paused = false
 
             is CommandPacket.StreamStart -> {
-                sendStatus(StatusType.Connecting)
+                handoverJob?.cancel()
+                if (handingOver() && !resyncExpected) {
+                    if (SystemClock.elapsedRealtime() - connectedAt < RECONNECT_QUIET_MS) {
+                        AppLog.i(TAG, "Ignoring a stream LMS sent on reconnecting; the phone plays on from its downloads")
+                        return
+                    }
+                    // Someone chose music for this player elsewhere: LMS leads again.
+                    AppLog.i(TAG, "LMS started playback; the phone player takes over from the downloads")
+                    endHandover()
+                }
                 sentTrackStartStatus = false // a new strm-s needs a new STMs
                 sentDecoderReady = false
                 sentBufferReady = command.autoStart
                 val moment = when {
                     command.directStreaming -> null
+                    // LMS was just put back on the track the phone is at: it starts from the top.
+                    resyncExpected -> LocalCopy.Moment.AfterStop
                     // Playing, with nothing queued after it yet: this is the next track, for gapless.
                     player.readyForPlaybackOrBuffering && player.queuedAhead == 0 -> LocalCopy.Moment.Next
                     player.readyForPlaybackOrBuffering -> LocalCopy.Moment.Unclear
@@ -370,6 +397,7 @@ class LocalPlaybackService : Service() {
                     player.playFile(local.first, local.second, command.replayGain, command.autoStart)
                     // As if the stream had arrived in full at once: LMS can send the next track.
                     onStreamDownloaded()
+                    resyncDone?.complete(true)
                     return
                 }
                 // Through the built-in Tailscale, the stream from the server takes the same way.
@@ -385,9 +413,12 @@ class LocalPlaybackService : Service() {
                     // long before it ends. Direct streams from the internet are often radio.
                     keepInStorage = !command.directStreaming,
                 )
+                resyncDone?.complete(true)
             }
 
             is CommandPacket.StreamPause -> {
+                if (ignoredWhileHandingOver("pause")) return
+                handoverJob?.cancel()
                 player.paused = true
                 val interval = command.pauseInterval
                 if (interval != null) {
@@ -400,6 +431,7 @@ class LocalPlaybackService : Service() {
             }
 
             is CommandPacket.StreamUnpause -> {
+                if (ignoredWhileHandingOver("unpause")) return
                 val uptime = (System.nanoTime() - startupTimestampNanos).toDuration(DurationUnit.NANOSECONDS)
                 val wait = command.unpauseTimestamp - uptime
                 if (wait.isPositive()) delay(wait)
@@ -411,12 +443,16 @@ class LocalPlaybackService : Service() {
             is CommandPacket.StreamSkipAhead -> player.skipAhead(command.skipOverInterval)
 
             is CommandPacket.StreamStop -> {
+                if (ignoredWhileHandingOver("stop")) return
+                handoverJob?.cancel()
                 if (player.readyForPlaybackOrBuffering) AppLog.i(TAG, "LMS stopped playback")
                 player.stop()
                 stoppedByLms = true
             }
 
             is CommandPacket.StreamFlush -> {
+                if (ignoredWhileHandingOver("flush")) return
+                handoverJob?.cancel()
                 player.stop()
                 stoppedByLms = true
             }
@@ -549,6 +585,7 @@ class LocalPlaybackService : Service() {
     private fun onPlaybackAdvancedToNextTrack() = send {
         sendStatus(StatusType.TrackStarted)
         sentTrackStartStatus = true
+        refreshQueueSoon()
     }
 
     /** Another app took the audio or headphones were unplugged: pause in LMS too. */
@@ -574,6 +611,17 @@ class LocalPlaybackService : Service() {
         if (streamEnded) {
             sendDecoderReadyNow()
             sendStatus(StatusType.AudioUnderrun)
+            // The track ran out with nothing after it, while LMS's queue goes on: normally LMS
+            // sent the next track long ago. Without it, go on from the phone's downloads.
+            val index = currentLmsIndex()
+            val next = index?.let { queue?.next(it) }
+            if (next != null && !handingOver()) {
+                handoverJob?.cancel()
+                handoverJob = scope.launch {
+                    if (!linkDown()) delay(NEXT_TRACK_WAIT_MS)
+                    if (!player.readyForPlaybackOrBuffering) handOver(next, 0, "the next track did not arrive")
+                }
+            }
         }
     }
 
@@ -597,12 +645,197 @@ class LocalPlaybackService : Service() {
         AppLog.w(TAG, "Playback error")
         sentTrackStartStatus = false
         sendStatus(StatusType.StreamingFailed)
+        // A stream that broke off for good: when the server is out of reach, play the rest of
+        // the track from the phone, if it is downloaded, and go on from there.
+        val index = currentLmsIndex() ?: return@send
+        val position = player.positionMs
+        if (!handingOver()) {
+            handoverJob?.cancel()
+            handoverJob = scope.launch {
+                if (!linkDown()) delay(ERROR_WAIT_MS)
+                if (linkDown() && !player.readyForPlaybackOrBuffering) handOver(index, position, "the stream broke off")
+            }
+        }
     }
 
     private suspend fun handlePlaybackStart() {
         if (!sentTrackStartStatus) {
             sendStatus(StatusType.TrackStarted)
             sentTrackStartStatus = true
+            refreshQueueSoon()
+        }
+    }
+
+    // --- Going on without the server ------------------------------------------------------------
+
+    /** The phone player's queue in LMS, as last read, and [LocalPlayer.advances] at that moment. */
+    private var queue: LmsQueue? = null
+    private var queueAdvances = 0
+    private var queueJob: Job? = null
+
+    /** When anything last came from LMS, and when the connection was made (elapsedRealtime). */
+    @Volatile
+    private var lastPacketAt = 0L
+    private var connectedAt = 0L
+
+    /** Waits for the next track before handing over; cancelled by anything LMS sends. */
+    private var handoverJob: Job? = null
+
+    /** LMS is being put back on the phone's track: its next stream is that track. */
+    private var resyncExpected = false
+    private var resyncDone: CompletableDeferred<Boolean>? = null
+
+    private val playerId: String get() = SlimProtoCodec.playerId(deviceId)
+
+    private fun handingOver(): Boolean = app.handover.active.value != null
+
+    /** No connection, or nothing from LMS for long enough that the connection is as good as gone. */
+    private fun linkDown(): Boolean =
+        connection == null || SystemClock.elapsedRealtime() - lastPacketAt > SILENT_LINK_MS
+
+    /** Where LMS's queue is now: the index last read, moved on by the tracks played since. */
+    private fun currentLmsIndex(): Int? {
+        val q = queue ?: return null
+        return q.index?.let { q.advance(it, player.advances - queueAdvances) }
+    }
+
+    /** Reads LMS's queue shortly after a track starts, once LMS has moved on to it. */
+    private fun refreshQueueSoon() {
+        queueJob?.cancel()
+        queueJob = scope.launch {
+            delay(1.5.seconds)
+            refreshQueue()
+        }
+    }
+
+    private suspend fun refreshQueue() {
+        val client = lms ?: return
+        if (connection == null) return
+        val advances = player.advances
+        val q = withTimeoutOrNull(5_000) {
+            try {
+                client.lmsQueue(playerId)
+            } catch (e: IOException) {
+                null
+            }
+        } ?: return
+        queue = q
+        queueAdvances = advances
+    }
+
+    /** On every connection: what offline play needs from LMS, and the plays it missed. */
+    private suspend fun afterConnect() {
+        val client = lms ?: return
+        try {
+            app.settings.replayGainMode = client.replayGainMode(playerId).ordinal
+        } catch (e: IOException) {
+            AppLog.w(TAG, "Could not read the ReplayGain setting: ${e.message}")
+        }
+        if (handingOver()) {
+            // LMS still has the track the phone was at as playing. Pause it there, so it doesn't
+            // start streaming; it takes over at the next track change (see resync).
+            try {
+                client.pause(playerId)
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Could not pause LMS: ${e.message}")
+            }
+            app.handover.serverBack(true)
+            AppLog.i(TAG, "Back in touch with LMS; it takes over at the next track")
+        } else {
+            refreshQueue()
+        }
+        app.offline.sendPlays(client)
+    }
+
+    /**
+     * Hands the queue over to the offline player from play-order index [from]: the downloaded
+     * tracks from there on play from the phone, [positionMs] into the first when it is [from].
+     */
+    private fun handOver(from: Int, positionMs: Long, why: String) {
+        val q = queue ?: return
+        val plan = Handover.plan(q, from) { app.offline.catalog.value.isDownloaded(it) }
+        if (plan.isEmpty()) {
+            AppLog.i(TAG, "Out of reach of LMS ($why), and nothing after it is downloaded")
+            return
+        }
+        AppLog.i(TAG, "Out of reach of LMS ($why): going on with the downloaded tracks")
+        stoppedByLms = false
+        player.stop()
+        app.offlinePlayer.takeOver(playerId, plan, if (plan.first().lmsIndex == from) positionMs else 0, q.shuffle != 0, q.repeat)
+    }
+
+    /** LMS took the lead again: the offline player stops standing in for this player. */
+    private fun endHandover() {
+        app.offlinePlayer.pause()
+        app.handover.active.value = null
+        app.handover.returned.tryEmit(playerId)
+    }
+
+    private fun ignoredWhileHandingOver(what: String): Boolean {
+        if (!handingOver() || resyncExpected) return false
+        AppLog.i(TAG, "Ignoring LMS's $what while the phone plays on from its downloads")
+        return true
+    }
+
+    /**
+     * Puts LMS back on the phone player's queue at [lmsIndex] ([trackId]), where the offline
+     * player is about to go. True once the phone plays it for LMS (from the download).
+     */
+    private suspend fun resync(lmsIndex: Int, trackId: String): Boolean {
+        val client = lms ?: return false
+        if (connection == null) return false
+        val q = withTimeoutOrNull(4_000) {
+            try {
+                client.lmsQueue(playerId)
+            } catch (e: IOException) {
+                null
+            }
+        } ?: return false
+        // The queue may have changed meanwhile: find the track, or stay on the phone.
+        val index = if (q.trackIds.getOrNull(lmsIndex) == trackId) lmsIndex else q.trackIds.indexOf(trackId)
+        if (index < 0) {
+            AppLog.i(TAG, "The track is no longer in LMS's queue; the phone plays on")
+            return false
+        }
+        val done = CompletableDeferred<Boolean>()
+        resyncDone = done
+        resyncExpected = true
+        return try {
+            client.playQueueIndex(playerId, index)
+            val ok = withTimeoutOrNull(RESYNC_WAIT_MS) { done.await() } == true
+            if (ok) {
+                queue = q.copy(index = index)
+                queueAdvances = player.advances
+            }
+            ok
+        } catch (e: IOException) {
+            AppLog.w(TAG, "Could not put LMS back on the queue: ${e.message}")
+            false
+        } finally {
+            resyncExpected = false
+            resyncDone = null
+        }
+    }
+
+    /**
+     * A stream that stopped arriving while LMS is out of reach: after a while, go on from the
+     * phone's download of the same track, where it stalled.
+     */
+    private fun watchForStalls() = scope.launch {
+        var since = 0L
+        while (isActive) {
+            delay(1.seconds)
+            val stalled = player.isBuffering && linkDown() && !handingOver()
+            if (!stalled) {
+                since = 0
+                continue
+            }
+            val now = SystemClock.elapsedRealtime()
+            if (since == 0L) since = now
+            if (now - since < STALL_MS) continue
+            since = 0
+            val index = currentLmsIndex() ?: continue
+            handOver(index, player.positionMs, "the stream stalled")
         }
     }
 
@@ -658,6 +891,17 @@ class LocalPlaybackService : Service() {
         private const val TAG = "LocalPlayer"
         private const val CHANNEL_ID = "local_player"
         private const val NOTIFICATION_ID = 3483
+
+        /** Nothing from LMS for this long: the connection is taken as lost. */
+        private const val SILENT_LINK_MS = 20_000L
+        /** How long to wait for the next track when a track ran out with nothing after it. */
+        private const val NEXT_TRACK_WAIT_MS = 6_000L
+        private const val ERROR_WAIT_MS = 3_000L
+        /** How long a stream may stall, with LMS out of reach, before the phone goes on alone. */
+        private const val STALL_MS = 8_000L
+        /** Streams LMS sends this soon after a reconnection are its own restart, not a choice. */
+        private const val RECONNECT_QUIET_MS = 10_000L
+        private const val RESYNC_WAIT_MS = 6_000L
         // Formats in order of preference: LMS transcodes to the first one it can, and its Audio
         // settings page hides "No Limit" for bitrate limiting when the first format is mp3
         // (Slim::Web::Settings::Player::Audio), so FLAC goes first.

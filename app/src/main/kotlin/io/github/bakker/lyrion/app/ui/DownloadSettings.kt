@@ -9,6 +9,7 @@
 package io.github.bakker.lyrion.app.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ListItem
@@ -23,6 +24,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+
+/** Where LMS installs the LyrAMP helper plugin from (lms-plugin/ in the repository). */
+const val PLUGIN_REPOSITORY = "https://github.com/bakker/lyrion-android/releases/download/lms-plugin/repo.xml"
 
 /**
  * Application settings > Downloads: what is on the phone, when and in what quality to download,
@@ -64,6 +68,26 @@ fun DownloadSettings(state: UiState, vm: MainViewModel) {
         supportingContent = { Text("Set on the Media quality page.") },
         modifier = Modifier.clickable(onClick = vm::openMediaQuality),
     )
+    if (state.pendingPlays > 0) {
+        val plays = "${state.pendingPlays} ${if (state.pendingPlays == 1) "play" else "plays"} from this phone"
+        ListItem(
+            headlineContent = { Text("Play counts") },
+            supportingContent = {
+                // Selectable, so the repository address can be copied into LMS.
+                SelectionContainer {
+                    Text(
+                        if (state.playRecorder == false) {
+                            "$plays can't be added to the server's play counts yet. Install the LyrAMP helper plugin " +
+                                "in LMS (Manage plugins, Additional repositories: $PLUGIN_REPOSITORY); they are " +
+                                "added once it is there."
+                        } else {
+                            "$plays will be added to the server's play counts when it can be reached."
+                        },
+                    )
+                }
+            },
+        )
+    }
     if (c.collections.isNotEmpty()) {
         ListItem(
             headlineContent = { Text("Remove all downloads", color = MaterialTheme.colorScheme.error) },

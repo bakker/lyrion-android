@@ -215,6 +215,10 @@ data class UiState(
     val offline: OfflineCatalog = OfflineCatalog(),
     val downloadProgress: DownloadProgress? = null,
     val downloadWaiting: String? = null,
+    /** Plays from the phone's downloads not yet in LMS's play counts. */
+    val pendingPlays: Int = 0,
+    /** False when LMS lacks the LyrAMP helper plugin that records them; null while unknown. */
+    val playRecorder: Boolean? = null,
     val downloadOverMobile: Boolean = false,
     val downloadQuality: Int = DownloadQuality.FOLLOW_PLAYER,
     /** Media quality: the settings, and what is in use now. */
@@ -290,6 +294,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
     private var comet: CometClient? = null
     private var pollJob: Job? = null
     private var serverJob: Job? = null
+
+    /** The phone player went back to LMS while the server connection was down: open it once connected. */
+    private var returnTo: String? = null
     private var visible = true
 
     /** The built-in Tailscale node, for the Remote access screen. */
@@ -324,7 +331,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         }
         viewModelScope.launch { app.offline.progress.collect { p -> _state.update { it.copy(downloadProgress = p) } } }
         viewModelScope.launch { app.offline.waiting.collect { w -> _state.update { it.copy(downloadWaiting = w) } } }
+        viewModelScope.launch { app.offline.pendingPlays.collect { p -> _state.update { it.copy(pendingPlays = p.size) } } }
+        viewModelScope.launch { app.offline.hasPlayRecorder.collect { r -> _state.update { it.copy(playRecorder = r) } } }
         viewModelScope.launch { app.offlinePlayer.state.collect { applyOffline(it) } }
+        viewModelScope.launch {
+            // Coverage dropped while the phone played: its queue goes on from the downloads, on
+            // the offline player. Show that when the phone player is the one on screen.
+            app.handover.active.map { it != null }.distinctUntilChanged().collect { active ->
+                val phone = io.github.bakker.lyrion.core.slimproto.SlimProtoCodec.playerId(app.settings.deviceId)
+                val s = state.value
+                if (active && !s.isOffline && (s.selectedPlayerId == phone || s.selectedPlayerId == null)) openOffline()
+            }
+        }
+        viewModelScope.launch {
+            // Back on LMS at a track change: the phone player is shown again.
+            app.handover.returned.collect { playerId ->
+                if (!state.value.isOffline) return@collect
+                if (state.value.status != null && client != null) openPlayer(playerId) else {
+                    returnTo = playerId
+                    refresh()
+                }
+            }
+        }
     }
 
     // --- Offline player -----------------------------------------------------------------------
@@ -521,8 +549,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
                 _state.update { it.copy(serverUnreachable = false) }
                 // Back in touch with the server: refresh downloaded playlists and finish downloads.
                 if (app.offline.catalog.value.collections.isNotEmpty()) app.offline.schedule()
+                // Plays from the phone's downloads go into LMS's play counts.
+                launch { app.offline.sendPlays(lms) }
                 val current = state.value
-                if (current.isOffline) {
+                val back = returnTo?.takeIf { id -> status.players.any { p -> p.id == id } }
+                returnTo = null
+                if (back != null) {
+                    openPlayer(back)
+                } else if (current.isOffline) {
                     // Stay on the offline player until another player is chosen.
                 } else if (current.screen in PLAYER_SCREENS && current.selectedPlayerId != null) {
                     startPolling(current.selectedPlayerId)
@@ -677,6 +711,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
             return
         }
         app.playback.offline.value = false
+        // Another player chosen: the offline player no longer stands in for the phone player.
+        app.handover.active.value = null
         _state.update {
             it.copy(
                 // Switching player in the drawer keeps the current view, as in lms-material.

@@ -122,6 +122,16 @@ class LocalPlayer(
     val readyForPlayback get() = player.playbackState == Player.STATE_READY
     val isPlaying get() = player.playbackState == Player.STATE_READY && player.playWhenReady
 
+    /** Track changes made by playback itself, since the player was created; read on the main thread. */
+    var advances = 0
+        private set
+
+    /** Where in the playing track playback is, in milliseconds. */
+    val positionMs: Long get() = player.currentPosition.coerceAtLeast(0)
+
+    /** Waiting for data: on a stream that broke off, it may never come. */
+    val isBuffering get() = player.playbackState == Player.STATE_BUFFERING && player.playWhenReady
+
     /** Tracks queued after the playing one (LMS sends at most one ahead). */
     val queuedAhead get() = (player.mediaItemCount - player.currentMediaItemIndex - 1).coerceAtLeast(0)
 
@@ -394,6 +404,7 @@ class LocalPlayer(
         ) {
             applyReplayGain()
         }
+        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) advances++
         if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && readyForPlayback && !paused) {
             onPlaybackAdvancedToNextTrack()
         }

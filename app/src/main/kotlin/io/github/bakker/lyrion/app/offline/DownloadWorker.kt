@@ -57,6 +57,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val lms = LmsClient(config)
         try {
             store.refreshPlaylists(lms)
+            store.fillGains(lms)
+            store.sendPlays(lms)
             val limit = downloadLimit(app)
             val downloader = TrackDownloader()
             val skipped = mutableSetOf<String>()
