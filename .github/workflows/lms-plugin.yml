@@ -36,4 +36,5 @@ jobs:
           gh release create lms-plugin lms-plugin/dist/LyrAMP.zip lms-plugin/dist/repo.xml \
             --target "$GITHUB_SHA" \
             --title "LyrAMP helper plugin for LMS" \
+            --latest=false \
             --notes "Add https://github.com/${{ github.repository }}/releases/download/lms-plugin/repo.xml under Additional Repositories in LMS's Manage Plugins settings. See lms-plugin/README.md."
