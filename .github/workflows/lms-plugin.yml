@@ -22,7 +22,7 @@ jobs:
           echo 'package Slim::Plugin::Base; sub initPlugin {} 1;' > "$RUNNER_TEMP/stub/Slim/Plugin/Base.pm"
           echo 'package Slim::Control::Request; 1;' > "$RUNNER_TEMP/stub/Slim/Control/Request.pm"
           echo 'package Slim::Utils::Log; sub addLogCategory { bless {} } 1;' > "$RUNNER_TEMP/stub/Slim/Utils/Log.pm"
-          perl -I"$RUNNER_TEMP/stub" -e 'package main; use constant INFOLOG => 0; require "lms-plugin/LyrAMP/Plugin.pm"; print "ok\n"'
+          perl -I"$RUNNER_TEMP/stub" -e 'package main; use constant INFOLOG => 0; require "./lms-plugin/LyrAMP/Plugin.pm"; print "ok\n"'
 
       - name: Build
         run: lms-plugin/build.sh "https://github.com/${{ github.repository }}/releases/download/lms-plugin"
