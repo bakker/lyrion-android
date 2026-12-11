@@ -12,6 +12,14 @@ and sends it when it reaches the server again.
    `https://github.com/bakker/lyrion-android/releases/download/lms-plugin/repo.xml`
 3. Save, then enable **LyrAMP helper** in the list of third-party plugins and restart LMS when asked.
 
+### By hand
+
+Without the repository (it only works while the GitHub repository is public), unzip `LyrAMP.zip`
+into a folder named `LyrAMP` in one of LMS's plugin folders and restart LMS. Settings > Information
+lists them. Don't use `InstalledPlugins`: LMS deletes plugins there that no repository offers. In
+the official Docker image, `/config/cache/Plugins` (create it) is the one that survives updates of the
+container.
+
 ## Command
 
     lyramp played <track id> <unix time>   → count:<new play count>
