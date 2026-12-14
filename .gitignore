@@ -14,7 +14,6 @@ build/
 keystore.properties
 
 # Shared debug key so nightly debug builds can update each other (not secret).
-!app/debug-signing.keystore
 
 # Built by tailscale/build-aar.sh
 /tailscale/.bin/
