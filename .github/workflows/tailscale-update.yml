@@ -67,6 +67,8 @@ jobs:
         if: steps.bump.outputs.summary != ''
         env:
           GH_TOKEN: ${{ github.token }}
+          # go list below needs the Go version the bump may just have moved go.mod to.
+          GOTOOLCHAIN: auto
           SUMMARY: ${{ steps.bump.outputs.summary }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
