@@ -35,9 +35,29 @@ jobs:
         working-directory: tailscale
         run: go test ./...
 
+      # The nightly signing key lives in repository secrets, never in the repo. Secrets are not
+      # given to pull requests from forks; those builds use a throwaway debug key.
+      - name: Prepare nightly signing key
+        env:
+          NIGHTLY_KEYSTORE_BASE64: ${{ secrets.NIGHTLY_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$NIGHTLY_KEYSTORE_BASE64" ]; then
+            if [ "${{ github.event_name }}" = push ] && [ "${{ github.ref }}" = refs/heads/main ]; then
+              echo "::error::Repository secret NIGHTLY_KEYSTORE_BASE64 is not set, so the nightly can't be signed. See docs/releasing.md."
+              exit 1
+            fi
+            echo "No nightly key: this build is signed with a throwaway debug key."
+            exit 0
+          fi
+          echo "$NIGHTLY_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/nightly.jks"
+          echo "NIGHTLY_KEYSTORE_PATH=$RUNNER_TEMP/nightly.jks" >> "$GITHUB_ENV"
+
       - name: Unit tests and debug APK
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
+          NIGHTLY_STORE_PASSWORD: ${{ secrets.NIGHTLY_STORE_PASSWORD }}
+          NIGHTLY_KEY_ALIAS: ${{ secrets.NIGHTLY_KEY_ALIAS }}
+          NIGHTLY_KEY_PASSWORD: ${{ secrets.NIGHTLY_KEY_PASSWORD }}
         run: ./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug
 
       # Artifacts count against the account's Actions storage quota; once it is full every run

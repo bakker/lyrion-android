@@ -23,6 +23,25 @@ Add these repository secrets (GitHub → Settings → Secrets and variables → 
 
 Never commit the `.jks` file (it is in `.gitignore`).
 
+## One-time setup: nightly signing key
+
+The nightly APK is signed with its own key, also kept only in repository secrets, so nobody else can build an APK that installs over it (and inherits its saved server password and Tailscale login). Keep it separate from the release key.
+
+```sh
+keytool -genkeypair -v -keystore lyramp-nightly.jks -alias nightly \
+  -keyalg RSA -keysize 4096 -validity 10000
+base64 -w0 lyramp-nightly.jks > lyramp-nightly.jks.b64   # macOS: base64 -i lyramp-nightly.jks
+```
+
+| Secret | Value |
+| --- | --- |
+| `NIGHTLY_KEYSTORE_BASE64` | contents of `lyramp-nightly.jks.b64` |
+| `NIGHTLY_STORE_PASSWORD` | the keystore password |
+| `NIGHTLY_KEY_ALIAS` | `nightly` |
+| `NIGHTLY_KEY_PASSWORD` | the key password |
+
+Without these secrets, builds of `main` fail before publishing the nightly. Other builds (branches, pull requests from forks) are signed with a throwaway debug key.
+
 ## Making a release
 
 ```sh

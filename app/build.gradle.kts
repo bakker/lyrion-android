@@ -24,6 +24,7 @@ val fullVersionName = if (isPrerelease && ciRunNumber.isNotEmpty() && ciCommit.i
 
 // Release signing is read from environment variables so no key material lives in the repo.
 val keystorePath: String? = System.getenv("SIGNING_KEYSTORE_PATH")
+val nightlyKeystorePath: String? = System.getenv("NIGHTLY_KEYSTORE_PATH")
 
 android {
     namespace = "io.github.bakker.lyrion.app"
@@ -43,13 +44,17 @@ android {
     }
 
     signingConfigs {
-        // A committed, non-secret debug key: every CI debug build is signed the same way,
-        // so a newer nightly APK installs over an older one.
-        getByName("debug") {
-            storeFile = file("debug-signing.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+        // Nightly builds are signed with a private key from the NIGHTLY_KEYSTORE_* repository
+        // secrets, so a newer nightly installs over an older one and nobody else can sign an APK
+        // that does. Without them (local builds, pull requests from forks) Android's own
+        // per-machine debug key is used.
+        if (nightlyKeystorePath != null) {
+            getByName("debug") {
+                storeFile = file(nightlyKeystorePath)
+                storePassword = System.getenv("NIGHTLY_STORE_PASSWORD")
+                keyAlias = System.getenv("NIGHTLY_KEY_ALIAS")
+                keyPassword = System.getenv("NIGHTLY_KEY_PASSWORD")
+            }
         }
         if (keystorePath != null) {
             create("release") {
