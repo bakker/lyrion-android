@@ -59,6 +59,10 @@ data class PlayerStatus(
     val repeat: RepeatMode = RepeatMode.Off,
     /** True when this player is in a sync group. */
     val isSynced: Boolean = false,
+    /** The group's master when synced (this player itself when it is the master). */
+    val syncMaster: String? = null,
+    /** The other players of the group, when this one is its master. */
+    val syncSlaves: List<String> = emptyList(),
     /**
      * LMS "playlist_timestamp": changes whenever the queue's contents or order change (not when
      * playback moves to another entry), so a client knows when to fetch the queue again.
