@@ -261,6 +261,7 @@ private fun AlbumCard(item: LibraryItem, ui: PlayerUi, groupDiscs: Boolean) {
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("Play") }, onClick = { menu = false; ui.queueLibraryItem(item, QueueAction.Play) })
                     DropdownMenuItem(text = { Text("Add to queue") }, onClick = { menu = false; ui.queueLibraryItem(item, QueueAction.Add) })
+                    AddToPlaylistMenuItem(item, ui) { menu = false }
                     DownloadMenuItems(item, ui) { menu = false }
                 }
             }
@@ -632,6 +633,17 @@ private fun LibraryRow(item: LibraryItem, ui: PlayerUi) {
                 if (item.kind == LibraryKind.Track || item.kind == LibraryKind.Playlist || item.kind == LibraryKind.Album) {
                     DownloadButton(item, ui)
                 }
+                if (item.kind == LibraryKind.Track || item.kind == LibraryKind.Album) {
+                    var menu by remember { mutableStateOf(false) }
+                    Box {
+                        IconButton(onClick = { menu = true }, modifier = Modifier.size(width = 32.dp, height = 48.dp)) {
+                            Icon(PlayerIcons.MoreVert, contentDescription = "Actions for ${item.title}", modifier = Modifier.size(20.dp))
+                        }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            AddToPlaylistMenuItem(item, ui) { menu = false }
+                        }
+                    }
+                }
             }
         },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -752,6 +764,17 @@ private fun DownloadButton(item: LibraryItem, ui: PlayerUi) {
             DownloadMenuItems(item, ui) { menu = false }
         }
     }
+}
+
+/** lms-material's "Add to playlist", for an album or track. */
+@Composable
+private fun AddToPlaylistMenuItem(item: LibraryItem, ui: PlayerUi, close: () -> Unit) {
+    if (item.kind != LibraryKind.Track && item.kind != LibraryKind.Album) return
+    DropdownMenuItem(
+        text = { Text("Add to playlist") },
+        leadingIcon = { Icon(LmsIcons.PlaylistAdd, contentDescription = null) },
+        onClick = { close(); ui.prepareAddToPlaylist(PlaylistTarget.Library(item)) },
+    )
 }
 
 /** "Download" or "Remove download", for a menu of a playlist, album or track. */

@@ -65,6 +65,10 @@ import io.github.bakker.lyrion.core.rpc.TopMenu
 import io.github.bakker.lyrion.core.rpc.addFavorite
 import io.github.bakker.lyrion.core.rpc.deleteFavorite
 import io.github.bakker.lyrion.core.rpc.extras
+import io.github.bakker.lyrion.core.rpc.addToPlaylist
+import io.github.bakker.lyrion.core.rpc.playlistNames
+import io.github.bakker.lyrion.core.rpc.queueEntryUrl
+import io.github.bakker.lyrion.core.rpc.trackUrls
 import io.github.bakker.lyrion.core.rpc.MixType
 import io.github.bakker.lyrion.core.rpc.RandomMixSettings
 import io.github.bakker.lyrion.core.rpc.SavedMix
@@ -244,6 +248,8 @@ data class UiState(
     val savedMixes: List<SavedMix>? = null,
     /** The Random Mix dialog, while open. */
     val randomMix: RandomMixEdit? = null,
+    /** The Add to playlist dialog, while open. */
+    val addToPlaylist: AddToPlaylistInfo? = null,
     val searchResults: SearchResults? = null,
     /** Short confirmation such as "Added to queue", cleared on the next action. */
     val libraryMessage: String? = null,
@@ -308,6 +314,19 @@ data class UiState(
  * For the Save queue dialog: names of the saved playlists (to pick one to overwrite), and what
  * downloading the queue would take ([estimate] null while it is worked out or when it failed).
  */
+/** What "Add to playlist" adds: a library album or track, or one queue entry. */
+sealed interface PlaylistTarget {
+    data class Library(val item: LibraryItem) : PlaylistTarget
+    data class QueueEntry(val index: Int) : PlaylistTarget
+}
+
+/** The Add to playlist dialog: the saved playlists to pick from, and the name it opens on. */
+data class AddToPlaylistInfo(
+    val target: PlaylistTarget,
+    val existing: List<String> = emptyList(),
+    val initialName: String = "",
+)
+
 data class SaveQueueInfo(
     val existing: List<String> = emptyList(),
     val estimate: DownloadEstimate? = null,
@@ -1399,6 +1418,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
 
     override fun dismissSaveQueue() {
         _state.update { it.copy(saveQueue = null) }
+    }
+
+    // --- Add to playlist (lms-material's addtoplaylist-dialog.js) ------------------------------
+
+    /** The playlist last added to, which the dialog opens on next time (as lms-material). */
+    private var lastPlaylistName = ""
+
+    override fun prepareAddToPlaylist(target: PlaylistTarget) {
+        val lms = client ?: return
+        if (target is PlaylistTarget.QueueEntry && state.value.isOffline) return
+        _state.update { it.copy(addToPlaylist = AddToPlaylistInfo(target, initialName = lastPlaylistName)) }
+        viewModelScope.launch {
+            val names = try {
+                lms.playlistNames()
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Loading playlist names failed", e)
+                return@launch
+            }
+            val initial = lastPlaylistName.takeIf { it in names } ?: names.firstOrNull().orEmpty()
+            _state.update { s -> s.copy(addToPlaylist = s.addToPlaylist?.copy(existing = names, initialName = initial)) }
+        }
+    }
+
+    override fun dismissAddToPlaylist() = _state.update { it.copy(addToPlaylist = null) }
+
+    override fun addToPlaylist(name: String) {
+        val lms = client ?: return
+        val info = state.value.addToPlaylist ?: return
+        val playerId = state.value.selectedPlayerId
+        _state.update { it.copy(addToPlaylist = null) }
+        lastPlaylistName = name
+        val inQueue = info.target is PlaylistTarget.QueueEntry
+        viewModelScope.launch {
+            val message = try {
+                val urls = when (val t = info.target) {
+                    is PlaylistTarget.Library -> lms.trackUrls(t.item)
+                    is PlaylistTarget.QueueEntry -> listOfNotNull(playerId?.let { lms.queueEntryUrl(it, t.index) })
+                }
+                lms.addToPlaylist(name, urls)
+                "Added to '$name'"
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Adding to a playlist failed", e)
+                "Failed to add to playlist! ${e.message}"
+            }
+            if (inQueue) _state.update { it.copy(queueMessage = message) } else _state.update { it.copy(libraryMessage = message) }
+            delay(4000)
+            _state.update {
+                if (inQueue && it.queueMessage == message) it.copy(queueMessage = null)
+                else if (!inQueue && it.libraryMessage == message) it.copy(libraryMessage = null)
+                else it
+            }
+        }
     }
 
     /**

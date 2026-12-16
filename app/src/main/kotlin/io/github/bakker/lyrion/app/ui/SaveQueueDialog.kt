@@ -86,40 +86,8 @@ fun SaveQueueFields(
     onDownload: (Boolean) -> Unit,
     submit: () -> Unit,
 ) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    val trimmed = name.trim()
-    val matches = info.existing.filter { trimmed.isEmpty() || (it.contains(trimmed, ignoreCase = true) && it != trimmed) }
-    val open = expanded && matches.isNotEmpty()
     Column {
-        Box {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { onName(it); expanded = true },
-                label = { Text("Name") },
-                singleLine = true,
-                trailingIcon = {
-                    if (info.existing.isNotEmpty()) {
-                        IconButton(onClick = { expanded = !open }) {
-                            Icon(if (open) PlayerIcons.ArrowDropUp else PlayerIcons.ArrowDropDown, contentDescription = "Saved playlists")
-                        }
-                    }
-                },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { submit() }),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            // Not focusable, so typing goes on while the matching playlists show.
-            DropdownMenu(
-                expanded = open,
-                onDismissRequest = { expanded = false },
-                properties = PopupProperties(focusable = false),
-                modifier = Modifier.heightIn(max = 280.dp),
-            ) {
-                matches.take(50).forEach { existing ->
-                    DropdownMenuItem(text = { Text(existing) }, onClick = { onName(existing); expanded = false })
-                }
-            }
-        }
+        PlaylistNameField(info.existing, name, onName, submit)
         Row(
             Modifier.fillMaxWidth().padding(top = 12.dp).clickable { onDownload(!download) },
             verticalAlignment = Alignment.CenterVertically,
@@ -168,4 +136,60 @@ object SaveQueueText {
         val need = info.estimate?.bytes ?: return null
         return if (need > free) "Only ${OfflineUi.formatBytes(free)} free on this phone." else null
     }
+}
+
+/** A playlist name, with the saved playlists matching it to pick from (lms-material's combobox). */
+@Composable
+fun PlaylistNameField(existing: List<String>, name: String, onName: (String) -> Unit, submit: () -> Unit) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val trimmed = name.trim()
+    val matches = existing.filter { trimmed.isEmpty() || (it.contains(trimmed, ignoreCase = true) && it != trimmed) }
+    val open = expanded && matches.isNotEmpty()
+    Box {
+        OutlinedTextField(
+            value = name,
+            onValueChange = { onName(it); expanded = true },
+            label = { Text("Name") },
+            singleLine = true,
+            trailingIcon = {
+                if (existing.isNotEmpty()) {
+                    IconButton(onClick = { expanded = !open }) {
+                        Icon(if (open) PlayerIcons.ArrowDropUp else PlayerIcons.ArrowDropDown, contentDescription = "Saved playlists")
+                    }
+                }
+            },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { submit() }),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        // Not focusable, so typing goes on while the matching playlists show.
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { expanded = false },
+            properties = PopupProperties(focusable = false),
+            modifier = Modifier.heightIn(max = 280.dp),
+        ) {
+            matches.take(50).forEach { playlist ->
+                DropdownMenuItem(text = { Text(playlist) }, onClick = { onName(playlist); expanded = false })
+            }
+        }
+    }
+}
+
+/**
+ * lms-material's "Add to playlist" dialog: a playlist name, new or one of the saved playlists, then
+ * Add. It opens on the playlist last added to, or else the first one, as lms-material does.
+ */
+@Composable
+fun AddToPlaylistDialog(info: AddToPlaylistInfo, onAdd: (String) -> Unit, onDismiss: () -> Unit) {
+    var name by rememberSaveable(info.existing) { mutableStateOf(info.initialName) }
+    val trimmed = name.trim()
+    val submit = { if (trimmed.isNotEmpty()) onAdd(trimmed) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add to playlist") },
+        text = { PlaylistNameField(info.existing, name, { name = it }, submit) },
+        confirmButton = { TextButton(onClick = submit, enabled = trimmed.isNotEmpty()) { Text("Add") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
