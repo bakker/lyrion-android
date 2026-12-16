@@ -173,7 +173,13 @@ class SettingsStore(context: Context) {
         get() = prefs.getStringSet(KEY_ADV_SEARCH_SECTIONS, emptySet()).orEmpty().toSet()
         set(value) = prefs.edit { putStringSet(KEY_ADV_SEARCH_SECTIONS, value) }
 
+    /** Entries pinned to Home (core Pins JSON); null until the user first changes them. */
+    var pinnedHome: String?
+        get() = prefs.getString(KEY_PINNED_HOME, null)
+        set(value) = prefs.edit { putString(KEY_PINNED_HOME, value) }
+
     private companion object {
+        const val KEY_PINNED_HOME = "pinned_home"
         const val KEY_ADV_SEARCH_SECTIONS = "advanced_search_sections"
         const val KEY_RANDOM_MIX_ALL = "random_mix_all_options"
         const val KEY_HOST = "server_host"

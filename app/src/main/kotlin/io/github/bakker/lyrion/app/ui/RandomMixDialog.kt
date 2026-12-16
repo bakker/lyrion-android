@@ -52,6 +52,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.bakker.lyrion.core.rpc.MixType
+import io.github.bakker.lyrion.core.rpc.Pins
 import io.github.bakker.lyrion.core.rpc.RandomMix
 import io.github.bakker.lyrion.core.rpc.RandomMixSettings
 import io.github.bakker.lyrion.core.rpc.RandomMixSetup
@@ -313,6 +314,8 @@ fun RandomMixList(state: UiState, ui: PlayerUi) {
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(text = { Text("Play") }, onClick = { menu = false; ui.playSavedMix(mix.name) })
                             HorizontalDivider()
+                            val pin = Pins.savedMix(mix)
+                            PinMenuItem(pin, ui.isPinned(pin.id), ui) { menu = false }
                             DropdownMenuItem(text = { Text("Edit") }, onClick = { menu = false; ui.openRandomMix(mix.name, control = false) })
                             DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; deleting = mix.name })
                         }

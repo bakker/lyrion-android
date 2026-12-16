@@ -148,6 +148,10 @@ ICONS = {
     "PlaylistAdd": ("icon", "av/playlist_add"),
     # Advanced search (js/actions.js "adv-search")
     "DatabaseSearch": ("svg", "database-search"),
+    # Pin to / un-pin from home screen, rename (js/actions.js "pin", "unpin", "rename")
+    "Pin": ("svg", "pin"),
+    "Unpin": ("svg", "unpin"),
+    "Edit": ("icon", "image/edit"),
 }
 
 NUM = r"-?(?:\d+\.?\d*|\.\d+)(?:e-?\d+)?"
