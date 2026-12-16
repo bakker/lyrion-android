@@ -38,6 +38,7 @@ import io.github.bakker.lyrion.core.offline.OfflineCollection
 import io.github.bakker.lyrion.core.offline.OfflineKind
 import io.github.bakker.lyrion.core.offline.OfflineTrack
 import io.github.bakker.lyrion.core.rpc.BrowseCategory
+import io.github.bakker.lyrion.core.rpc.BrowseMode
 import io.github.bakker.lyrion.core.rpc.LibraryItem
 import io.github.bakker.lyrion.core.rpc.LibraryKind
 import io.github.bakker.lyrion.core.rpc.MusicInfo
@@ -129,7 +130,37 @@ class ScreenshotTest {
     }
 
     @Test fun myMusic() = shot("my-music") {
-        LibraryContent(playing.copy(screen = Screen.Library, libraryStack = listOf(LibraryView.Home, LibraryView.MyMusic)), Ui, greenCover)
+        val mode = { id: String, title: String, w: Double, params: Map<String, String> -> BrowseMode(id, title, w, params) }
+        LibraryContent(
+            playing.copy(
+                screen = Screen.Library,
+                libraryStack = listOf(LibraryView.Home, LibraryView.MyMusic()),
+                browseModes = listOf(
+                    mode("myMusicArtistsAlbumArtists", "Album Artists", 9.0, mapOf("mode" to "artists", "role_id" to "ALBUMARTIST")),
+                    mode("myMusicArtistsAllArtists", "All Artists", 11.0, mapOf("mode" to "artists")),
+                    mode("myMusicArtistsComposers", "Composers", 12.0, mapOf("mode" to "artists", "role_id" to "COMPOSER")),
+                    mode("myMusicAlbums", "Releases", 20.0, mapOf("mode" to "albums")),
+                    mode("myMusicRandomAlbums", "Random Releases", 21.0, mapOf("mode" to "randomalbums", "sort" to "random")),
+                    mode("myMusicAlbumsVariousArtists", "Compilations", 22.0, mapOf("mode" to "vaalbums", "compilation" to "1")),
+                    mode("myMusicGenres", "Genres", 30.0, mapOf("mode" to "genres")),
+                    mode("myMusicYears", "Years", 40.0, mapOf("mode" to "years")),
+                    mode("myMusicNewMusic", "New Music", 48.0, mapOf("mode" to "albums", "sort" to "new")),
+                    mode("myMusicMusicFolder", "Music Folder", 70.0, mapOf("mode" to "bmf")),
+                    mode("myMusicPlaylists", "Playlists", 80.0, mapOf("mode" to "playlists")),
+                ),
+            ),
+            Ui,
+            greenCover,
+        )
+    }
+
+    /** LyrAMP's own My Music, for servers without the Material Skin plugin. */
+    @Test fun myMusicStandard() = shot("my-music-standard") {
+        LibraryContent(
+            playing.copy(screen = Screen.Library, libraryStack = listOf(LibraryView.Home, LibraryView.MyMusic()), browseModes = emptyList()),
+            Ui,
+            greenCover,
+        )
     }
 
     /** Radio (a SlimBrowse list): a search field, folders and playable stations with their menu. */

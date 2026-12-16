@@ -16,7 +16,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
 /** What a library item is; decides what tapping it opens and how it is played. */
-enum class LibraryKind { Artist, Album, Track, Work, Playlist }
+enum class LibraryKind { Artist, Album, Track, Work, Playlist, Genre, Year }
 
 /** One row in a library list. [artworkId] is a cover/track id for /music/<id>/cover. */
 data class LibraryItem(
@@ -120,9 +120,13 @@ enum class QueueAction(val command: String) {
 suspend fun LmsClient.artists(start: Int = 0, count: Int = 5000): LibraryPage =
     Library.parseArtists(request(null, "artists", start, count))
 
-/** Albums, optionally only those of [artistId], sorted by artist then year for an artist, by name otherwise. */
-suspend fun LmsClient.albums(artistId: String? = null, start: Int = 0, count: Int = 5000): LibraryPage {
+/**
+ * Albums, optionally only those of [artistId], sorted by artist then year for an artist, by name
+ * otherwise. [filters] narrow them further, e.g. genre_id:3 when the artist was picked in a genre.
+ */
+suspend fun LmsClient.albums(artistId: String? = null, start: Int = 0, count: Int = 5000, filters: List<String> = emptyList()): LibraryPage {
     val params = mutableListOf<Any>("albums", start, count, ALBUM_TAGS)
+    params.addAll(filters)
     if (artistId != null) {
         params += "artist_id:$artistId"
         params += "sort:yearalbum"
@@ -180,6 +184,8 @@ suspend fun LmsClient.queueItem(playerId: String, item: LibraryItem, action: Que
         LibraryKind.Track -> "track_id"
         LibraryKind.Work -> "work_id"
         LibraryKind.Playlist -> "playlist_id"
+        LibraryKind.Genre -> "genre_id"
+        LibraryKind.Year -> "year"
     }
     val params = mutableListOf<Any>("playlistcontrol", "cmd:${action.command}", "$key:${item.id}")
     item.composerId?.let { params += "composer_id:$it" }
@@ -213,6 +219,21 @@ object Library {
                 contiguousGroups = a.str("contiguous_groups") != "0",
                 ofWork = ofWork,
             )
+        },
+        total = r.int("count") ?: 0,
+    )
+
+    fun parseGenres(r: JsonObject) = LibraryPage(
+        items = r.loop("genres_loop").mapNotNull { g ->
+            LibraryItem(LibraryKind.Genre, g.str("id") ?: return@mapNotNull null, g.str("genre") ?: "Unknown genre")
+        },
+        total = r.int("count") ?: 0,
+    )
+
+    fun parseYears(r: JsonObject) = LibraryPage(
+        items = r.loop("years_loop").mapNotNull { y ->
+            val year = y.str("year") ?: return@mapNotNull null
+            LibraryItem(LibraryKind.Year, year, if (year == "0") "Unknown" else year)
         },
         total = r.int("count") ?: 0,
     )

@@ -40,6 +40,10 @@ import io.github.bakker.lyrion.core.model.PlayerStatus
 import io.github.bakker.lyrion.core.model.ServerStatus
 import io.github.bakker.lyrion.core.rpc.LmsClient
 import io.github.bakker.lyrion.core.rpc.ExtraPage
+import io.github.bakker.lyrion.core.rpc.BrowseMode
+import io.github.bakker.lyrion.core.rpc.LibraryQuery
+import io.github.bakker.lyrion.core.rpc.browseModes
+import io.github.bakker.lyrion.core.rpc.query
 import io.github.bakker.lyrion.core.rpc.SbCommand
 import io.github.bakker.lyrion.core.rpc.SbItem
 import io.github.bakker.lyrion.core.rpc.SbPage
@@ -134,11 +138,16 @@ data class PlayerVolume(val playerId: String, val name: String, val volume: Int,
 /** A page in the library browser; the browser keeps a stack of these for Back. */
 sealed interface LibraryView {
     data object Home : LibraryView
-    /** Artists and releases by category, as lms-material's My Music. */
-    data object MyMusic : LibraryView
+    /**
+     * My Music as the server lists it (lms-material's), optionally inside one genre or year:
+     * [filter] is then genre_id:N or year:N, and [filterTitle] its name.
+     */
+    data class MyMusic(val filter: String? = null, val filterTitle: String? = null) : LibraryView
     /** One entry of the "My Music" home, such as Random Releases. */
     data class Category(val category: BrowseCategory) : LibraryView
-    data class Albums(val artistId: String?, val artistName: String?) : LibraryView
+    data class Albums(val artistId: String?, val artistName: String?, val filters: List<String> = emptyList()) : LibraryView
+    /** One My Music entry from the server's list (Genres, Years, a role, a release type...). */
+    data class Query(val title: String, val query: LibraryQuery) : LibraryView
     data class WorkAlbums(val work: LibraryItem) : LibraryView
     data class Tracks(val album: LibraryItem) : LibraryView
     data class Search(val term: String) : LibraryView
@@ -196,6 +205,8 @@ data class UiState(
     val libraryItems: List<LibraryItem>? = null,
     /** The SlimBrowse list shown by a [LibraryView.Menu]; null while loading. */
     val browsePage: SbPage? = null,
+    /** My Music as the server lists it; empty when the server can't say (no Material Skin plugin). */
+    val browseModes: List<BrowseMode>? = null,
     /** lms-material's Extras; null while loading. */
     val extras: List<ExtraPage>? = null,
     val searchResults: SearchResults? = null,
@@ -1449,13 +1460,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
             // On the offline player (or without the server), a downloaded track plays on the phone.
             view is LibraryView.Downloaded && item.kind == LibraryKind.Track && (state.value.isOffline || client == null) ->
                 playDownloaded(view, item)
-            item.kind == LibraryKind.Artist -> libraryOpen(LibraryView.Albums(item.id, item.title))
+            item.kind == LibraryKind.Artist -> libraryOpen(LibraryView.Albums(item.id, item.title, artistFilters(view)))
+            item.kind == LibraryKind.Genre -> libraryOpen(LibraryView.MyMusic("genre_id:${item.id}", item.title))
+            item.kind == LibraryKind.Year -> libraryOpen(LibraryView.MyMusic("year:${item.id}", item.title))
             item.kind == LibraryKind.Work -> libraryOpen(LibraryView.WorkAlbums(item))
             item.kind == LibraryKind.Album -> libraryOpen(LibraryView.Tracks(item))
             item.kind == LibraryKind.Playlist -> libraryOpen(LibraryView.PlaylistTracks(item))
             else -> queueLibraryItem(item, QueueAction.Play)
         }
     }
+
+    /** An artist opened from a list inside a genre or a role keeps that filter for its albums, as lms-material. */
+    private fun artistFilters(view: LibraryView?): List<String> =
+        (view as? LibraryView.Query)?.query?.params.orEmpty().filter { p ->
+            p.startsWith("genre_id:") || p.startsWith("year:") || p.startsWith("role_id:")
+        }
 
     /** A track tapped in a downloaded playlist or album: the whole list plays offline, from that track. */
     private fun playDownloaded(view: LibraryView.Downloaded, track: LibraryItem) {
@@ -1535,7 +1554,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
                 }
                 return@launch
             }
-            if (view == LibraryView.MyMusic) return@launch
+            if (view is LibraryView.MyMusic) {
+                if (state.value.browseModes.isNullOrEmpty()) {
+                    val modes = try {
+                        lms.browseModes()
+                    } catch (e: IOException) {
+                        AppLog.w(TAG, "Browse modes request failed", e)
+                        emptyList()
+                    }
+                    _state.update { it.copy(browseModes = modes) }
+                }
+                return@launch
+            }
             if (view is LibraryView.Menu) {
                 loadMenu(lms, view)
                 return@launch
@@ -1563,7 +1593,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
                     LibraryView.Home -> lms.browse(BrowseCategory.NewMusic, count = 25).items
                     is LibraryView.Category -> lms.browse(view.category).items
                     is LibraryView.WorkAlbums -> lms.workAlbums(view.work).items
-                    is LibraryView.Albums -> lms.albums(view.artistId).items
+                    is LibraryView.Albums -> lms.albums(view.artistId, filters = view.filters).items
+                    is LibraryView.Query -> lms.query(view.query).items
                     is LibraryView.Tracks -> lms.albumTracks(view.album.id).items
                     LibraryView.Playlists -> lms.playlists().items
                     is LibraryView.PlaylistTracks -> lms.playlistTracks(view.playlist.id).items
@@ -1707,7 +1738,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
             LibraryView.Home -> "home-new"
             is LibraryView.Category -> "category:${view.category.name}"
             is LibraryView.WorkAlbums -> "work:${view.work.id}:${view.work.composerId}"
-            is LibraryView.Albums -> "albums:${view.artistId}"
+            is LibraryView.Albums -> "albums:${view.artistId}:${view.filters.joinToString(",")}"
+            is LibraryView.Query -> "query:${view.query.command}:${view.query.params.joinToString(",")}"
             is LibraryView.Tracks -> "tracks:${view.album.id}"
             LibraryView.Playlists -> "playlists"
             is LibraryView.PlaylistTracks -> "playlist:${view.playlist.id}"
