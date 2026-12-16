@@ -122,6 +122,9 @@ import io.github.bakker.lyrion.core.rpc.QueueAction
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
+import io.github.bakker.lyrion.core.rpc.ExtraPage
+import io.github.bakker.lyrion.core.rpc.SbItem
+import io.github.bakker.lyrion.core.rpc.SbVerb
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -168,6 +171,13 @@ interface PlayerUi {
     fun libraryRefresh()
     fun libraryTap(item: LibraryItem)
     fun queueLibraryItem(item: LibraryItem, action: QueueAction)
+
+    /** Radio, Favorites, Apps and the lists below them (LMS's SlimBrowse menus). */
+    fun browseTap(item: SbItem, term: String? = null) = Unit
+    fun browseRun(item: SbItem, verb: SbVerb) = Unit
+    fun browseFavorite(item: SbItem, add: Boolean) = Unit
+    fun browseImageUrl(icon: String?, size: Int = 300): String? = null
+    fun openExtra(page: ExtraPage) = Unit
 
     fun playFromQueue(index: Int)
     fun removeFromQueueAt(index: Int)

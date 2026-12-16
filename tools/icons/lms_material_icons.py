@@ -38,6 +38,13 @@ ICONS = {
     "ClassicalWork": ("svg", "classical-work"),
     "PopularAlbum": ("svg", "popularalbum"),
     "List": ("icon", "action/list"),
+    # Top of Browse: Radio, Favorites, Apps, Extras (js/browse-page.js initItems)
+    "RadioTower": ("svg", "radio-tower"),
+    "Favorite": ("icon", "action/favorite"),
+    "FavoriteBorder": ("icon", "action/favorite_border"),
+    "Apps": ("icon", "navigation/apps"),
+    "Extension": ("icon", "action/extension"),
+    "FolderFavorite": ("svg", "folder-favorite"),
     "Refresh": ("icon", "navigation/refresh"),
     # Bottom navigation, inactive tabs, and the mini player's other-view button (js/constants.js)
     "LibraryMusicOutline": ("svg", "library-music-outline"),
