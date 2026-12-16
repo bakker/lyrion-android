@@ -105,6 +105,7 @@ fun LibraryContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
         is LibraryView.Menu -> view.title
         LibraryView.Extras -> "Extras"
         LibraryView.RandomMixes -> "Random Mix"
+        is LibraryView.AdvancedSearchResults -> "Advanced search results"
     }
     val home = state.libraryStack.firstOrNull() ?: LibraryView.Home
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -118,6 +119,9 @@ fun LibraryContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
             if (view == LibraryView.Category(BrowseCategory.RandomReleases) || view is LibraryView.Menu) {
                 IconButton(onClick = ui::libraryRefresh) { Icon(LmsIcons.Refresh, contentDescription = "Reload") }
             }
+            if (view is LibraryView.AdvancedSearchResults) {
+                IconButton(onClick = { ui.openAdvancedSearch(reset = false) }) { Icon(LmsIcons.DatabaseSearch, contentDescription = "Advanced search") }
+            }
             if (view == LibraryView.RandomMixes) {
                 IconButton(onClick = { ui.openRandomMix(null, control = false) }) { Icon(LmsIcons.DicePlus, contentDescription = "Random mix") }
             }
@@ -127,7 +131,7 @@ fun LibraryContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
                 LibraryView.Home -> LibraryHome(state, ui)
                 is LibraryView.MyMusic -> MyMusic(state, ui, view)
                 is LibraryView.Query -> if (view.query.command == "albums") AlbumGrid(state, ui) else ItemList(state, ui, view)
-                is LibraryView.Search -> SearchResultsList(state, ui)
+                is LibraryView.Search, is LibraryView.AdvancedSearchResults -> SearchResultsList(state, ui)
                 is LibraryView.Category -> if (view.category.showsAlbums) AlbumGrid(state, ui) else ItemList(state, ui, view)
                 is LibraryView.Albums, is LibraryView.WorkAlbums -> AlbumGrid(state, ui, view)
                 LibraryView.Downloads -> DownloadsList(state, ui)
@@ -153,14 +157,19 @@ fun LibraryContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
             }
         }
     }
-    if (searching) SearchDialog(onDismiss = { searching = false }) { term ->
-        searching = false
-        ui.libraryOpen(LibraryView.Search(term))
+    if (searching) {
+        SearchDialog(
+            onDismiss = { searching = false },
+            onAdvanced = { searching = false; ui.openAdvancedSearch(reset = true) },
+        ) { term ->
+            searching = false
+            ui.libraryOpen(LibraryView.Search(term))
+        }
     }
 }
 
 @Composable
-private fun SearchDialog(onDismiss: () -> Unit, onSearch: (String) -> Unit) {
+private fun SearchDialog(onDismiss: () -> Unit, onAdvanced: () -> Unit, onSearch: (String) -> Unit) {
     var term by rememberSaveable { mutableStateOf("") }
     val submit = { if (term.isNotBlank()) onSearch(term.trim()) }
     AlertDialog(
@@ -172,6 +181,10 @@ private fun SearchDialog(onDismiss: () -> Unit, onSearch: (String) -> Unit) {
                 onValueChange = { term = it },
                 label = { Text("Artists, albums, tracks") },
                 singleLine = true,
+                // lms-material's search field has the Advanced search button beside it.
+                trailingIcon = {
+                    IconButton(onClick = onAdvanced) { Icon(LmsIcons.DatabaseSearch, contentDescription = "Advanced search") }
+                },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { submit() }),
             )
@@ -581,6 +594,7 @@ private fun SearchResultsList(state: UiState, ui: PlayerUi) {
     LazyColumn(Modifier.fillMaxSize()) {
         section("Artists", r.artists, ui)
         section("Albums", r.albums, ui)
+        section("Works", r.works, ui)
         section("Tracks", r.tracks, ui)
     }
 }

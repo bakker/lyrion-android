@@ -146,6 +146,8 @@ ICONS = {
     "RandomWorks": ("svg", "random-works"),
     # Add to playlist (js/actions.js "addto-playlist")
     "PlaylistAdd": ("icon", "av/playlist_add"),
+    # Advanced search (js/actions.js "adv-search")
+    "DatabaseSearch": ("svg", "database-search"),
 }
 
 NUM = r"-?(?:\d+\.?\d*|\.\d+)(?:e-?\d+)?"
