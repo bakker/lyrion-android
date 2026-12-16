@@ -390,6 +390,7 @@ class ScreenshotTest {
 
     /** A stand-in for the view model: every action does nothing. */
     private object Ui : PlayerUi, PlayerManagerUi, InformationUi {
+        override fun closePage() = Unit
         override fun togglePlay() = Unit
         override fun skipPrevious() = Unit
         override fun skipNext() = Unit
