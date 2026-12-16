@@ -144,7 +144,7 @@ fun QueueContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
             else -> LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState) {
                 val last = page.items.last().index
                 items(page.items, key = { it.index }) { item ->
-                    QueueRow(item, current = item.index == page.currentIndex, last = last, ui = ui, accent = chrome.accent)
+                    QueueRow(item, current = item.index == page.currentIndex, last = last, ui = ui, accent = chrome.accent, online = !state.isOffline)
                     HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
                 }
             }
@@ -185,7 +185,7 @@ fun QueueContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
 }
 
 @Composable
-private fun QueueRow(item: QueueItem, current: Boolean, last: Int, ui: PlayerUi, accent: androidx.compose.ui.graphics.Color) {
+private fun QueueRow(item: QueueItem, current: Boolean, last: Int, ui: PlayerUi, accent: androidx.compose.ui.graphics.Color, online: Boolean = true) {
     val track = item.track
     var menu by remember { mutableStateOf(false) }
     Row(
@@ -249,6 +249,13 @@ private fun QueueRow(item: QueueItem, current: Boolean, last: Int, ui: PlayerUi,
                     DropdownMenuItem(text = { Text("Move down") }, onClick = { menu = false; ui.moveQueueItem(item.index, item.index + 1) })
                 }
                 DropdownMenuItem(text = { Text("Remove from queue") }, onClick = { menu = false; ui.removeFromQueueAt(item.index) })
+                if (online && !track.isRemote) {
+                    DropdownMenuItem(
+                        text = { Text("Add to playlist") },
+                        leadingIcon = { Icon(LmsIcons.PlaylistAdd, contentDescription = null) },
+                        onClick = { menu = false; ui.prepareAddToPlaylist(PlaylistTarget.QueueEntry(item.index)) },
+                    )
+                }
             }
         }
     }

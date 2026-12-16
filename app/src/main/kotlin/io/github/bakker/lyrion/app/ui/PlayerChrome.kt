@@ -194,6 +194,11 @@ interface PlayerUi {
     fun dismissSaveQueue() = Unit
     fun saveQueueAs(name: String, download: Boolean) = Unit
 
+    /** Add to playlist (lms-material's): load the playlist names, then add to one, new or saved. */
+    fun prepareAddToPlaylist(target: PlaylistTarget) = Unit
+    fun dismissAddToPlaylist() = Unit
+    fun addToPlaylist(name: String) = Unit
+
     /** Offline: how much of a playlist, album or track is on the phone, and taking it on or off. */
     fun downloadState(item: LibraryItem): DownloadState = DownloadState.None
     fun download(item: LibraryItem) = Unit
@@ -348,6 +353,9 @@ fun PlayerShell(
         }
         // lms-material's Random Mix dialog, over whichever page opened it (Now Playing, Queue, Browse).
         state.randomMix?.let { edit -> key(edit.setup, edit.control) { RandomMixDialog(edit, ui) } }
+        state.addToPlaylist?.let { info ->
+            key(info.target) { AddToPlaylistDialog(info, ui::addToPlaylist, ui::dismissAddToPlaylist) }
+        }
     }
 }
 

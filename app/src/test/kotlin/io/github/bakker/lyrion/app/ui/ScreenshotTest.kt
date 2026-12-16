@@ -114,6 +114,24 @@ class ScreenshotTest {
         }
     }
 
+    /** The Add to playlist dialog's body, over the queue. */
+    @Test fun addToPlaylist() = shot("add-to-playlist") {
+        androidx.compose.foundation.layout.Box {
+            QueueContent(playing.copy(screen = Screen.Queue), Ui, greenCover)
+            androidx.compose.material3.Surface(
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+                color = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.Center).padding(24.dp),
+            ) {
+                androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.padding(24.dp)) {
+                    androidx.compose.material3.Text("Add to playlist", style = androidx.compose.material3.MaterialTheme.typography.headlineSmall)
+                    androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.height(16.dp))
+                    PlaylistNameField(listOf("Sunday", "Train to Brussels"), "Train to Brussels", {}, {})
+                }
+            }
+        }
+    }
+
     @Test fun browse() = shot("browse") { LibraryContent(playing.copy(screen = Screen.Library), Ui, greenCover) }
 
     /** lms-material's cover badges: multi-disc, grouped (classical) and a Spotify album. */
