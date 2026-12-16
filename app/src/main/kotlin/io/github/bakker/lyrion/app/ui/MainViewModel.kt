@@ -65,6 +65,8 @@ import io.github.bakker.lyrion.core.rpc.TopMenu
 import io.github.bakker.lyrion.core.rpc.addFavorite
 import io.github.bakker.lyrion.core.rpc.deleteFavorite
 import io.github.bakker.lyrion.core.rpc.extras
+import io.github.bakker.lyrion.core.rpc.Pin
+import io.github.bakker.lyrion.core.rpc.Pins
 import io.github.bakker.lyrion.core.rpc.AdvancedSearch
 import io.github.bakker.lyrion.core.rpc.advancedSearch
 import io.github.bakker.lyrion.core.rpc.advancedSearchOptions
@@ -257,6 +259,8 @@ data class UiState(
     val addToPlaylist: AddToPlaylistInfo? = null,
     /** The Advanced search dialog, while open. */
     val advancedSearch: AdvancedSearchEdit? = null,
+    /** Entries pinned to Home, in order (lms-material's "Pin to home screen"). */
+    val pins: List<Pin> = Pins.DEFAULTS,
     val searchResults: SearchResults? = null,
     /** Short confirmation such as "Added to queue", cleared on the next action. */
     val libraryMessage: String? = null,
@@ -405,6 +409,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
     private var remoteChanged = false
 
     init {
+        app.settings.pinnedHome?.let { json -> _state.update { it.copy(pins = Pins.decode(json)) } }
         val saved = app.settings.server
         // No network at all (a train between masts): show the music on the phone at once rather
         // than after the connection times out. The connection is still tried.
@@ -1425,6 +1430,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
 
     override fun dismissSaveQueue() {
         _state.update { it.copy(saveQueue = null) }
+    }
+
+    // --- Pinned to Home (lms-material's browsePin) -------------------------------------------
+
+    private fun savePins(pins: List<Pin>) {
+        app.settings.pinnedHome = Pins.encode(pins)
+        _state.update { it.copy(pins = pins) }
+    }
+
+    override fun pinToHome(pin: Pin) {
+        if (state.value.pins.any { it.id == pin.id }) return
+        savePins(Pins.add(state.value.pins, pin))
+        flashLibraryMessage("Pinned '${pin.title}' to home screen.")
+    }
+
+    override fun isPinned(id: String) = state.value.pins.any { it.id == id }
+
+    override fun unpinFromHome(id: String) = savePins(Pins.remove(state.value.pins, id))
+
+    override fun renamePin(id: String, title: String) = savePins(Pins.rename(state.value.pins, id, title))
+
+    /** A pinned station plays at once, as lms-material's pinned radio does. */
+    override fun playPinnedStation(pin: Pin) {
+        val url = pin.url ?: return
+        command { id -> request(id, "playlist", "play", url, pin.title) }
+        flashLibraryMessage("Playing ${pin.title}")
+    }
+
+    private fun flashLibraryMessage(message: String) {
+        _state.update { it.copy(libraryMessage = message) }
+        viewModelScope.launch {
+            delay(3000)
+            _state.update { if (it.libraryMessage == message) it.copy(libraryMessage = null) else it }
+        }
     }
 
     // --- Advanced search (lms-material's advancedsearch-dialog.js) ----------------------------

@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.bakker.lyrion.core.rpc.Pins
 import io.github.bakker.lyrion.core.rpc.SbItem
 import io.github.bakker.lyrion.core.rpc.SbPage
 import io.github.bakker.lyrion.core.rpc.SbVerb
@@ -111,7 +112,8 @@ private fun SlimBrowseRow(item: SbItem, page: SbPage, ui: PlayerUi, inFavorites:
     val more = SlimBrowse.offers(item, SbVerb.More, page.base)
     val canFavorite = !inFavorites && item.favoriteUrl != null
     val canUnfavorite = inFavorites && item.favoriteId != null
-    val hasMenu = verbs.isNotEmpty() || more || canFavorite || canUnfavorite
+    val pin = Pins.browseItem(item, page.base)
+    val hasMenu = verbs.isNotEmpty() || more || canFavorite || canUnfavorite || pin != null
     val subtitle = item.subtitle
     val supporting: (@Composable () -> Unit)? = if (subtitle != null) {
         { Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis) }
@@ -134,6 +136,7 @@ private fun SlimBrowseRow(item: SbItem, page: SbPage, ui: PlayerUi, inFavorites:
                     if (canUnfavorite) {
                         DropdownMenuItem(text = { Text("Remove from favorites") }, onClick = { menu = false; ui.browseFavorite(item, false) })
                     }
+                    if (pin != null) PinMenuItem(pin, ui.isPinned(pin.id), ui) { menu = false }
                     if (more) {
                         DropdownMenuItem(text = { Text("More") }, onClick = { menu = false; ui.browseRun(item, SbVerb.More) })
                     }
@@ -247,6 +250,17 @@ fun ExtrasList(state: UiState, ui: PlayerUi) {
                     ui.browseImageUrl(extra.icon, 300)?.let { url ->
                         Box(Modifier.size(48.dp)) { CoverImage(url, ui.artworkAuthHeader(), Modifier.fillMaxSize()) }
                     } ?: ListIcon(LmsIcons.Extension)
+                },
+                trailingContent = {
+                    // lms-material's Extras entries have one menu entry: Pin / Un-pin.
+                    var menu by remember { mutableStateOf(false) }
+                    val pin = Pins.extra(extra)
+                    Box {
+                        IconButton(onClick = { menu = true }) { Icon(PlayerIcons.MoreVert, contentDescription = "Actions for ${extra.title}") }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            PinMenuItem(pin, ui.isPinned(pin.id), ui) { menu = false }
+                        }
+                    }
                 },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 modifier = Modifier.clickable { ui.openExtra(extra) },

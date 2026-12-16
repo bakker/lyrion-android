@@ -119,6 +119,7 @@ import io.github.bakker.lyrion.core.model.PlayMode
 import io.github.bakker.lyrion.core.model.Player
 import io.github.bakker.lyrion.core.model.Track
 import io.github.bakker.lyrion.core.rpc.AdvancedSearch
+import io.github.bakker.lyrion.core.rpc.Pin
 import io.github.bakker.lyrion.core.rpc.RandomMixSettings
 import io.github.bakker.lyrion.core.rpc.LibraryItem
 import io.github.bakker.lyrion.core.rpc.QueueAction
@@ -205,6 +206,13 @@ interface PlayerUi {
     fun dismissAdvancedSearch() = Unit
     fun advancedSearchSection(section: AdvancedSearch.Section, on: Boolean) = Unit
     fun runAdvancedSearch(query: AdvancedSearch.Query) = Unit
+
+    /** Pinned to Home (lms-material's "Pin to home screen"), kept on the phone. */
+    fun pinToHome(pin: Pin) = Unit
+    fun isPinned(id: String): Boolean = false
+    fun unpinFromHome(id: String) = Unit
+    fun renamePin(id: String, title: String) = Unit
+    fun playPinnedStation(pin: Pin) = Unit
 
     /** Offline: how much of a playlist, album or track is on the phone, and taking it on or off. */
     fun downloadState(item: LibraryItem): DownloadState = DownloadState.None

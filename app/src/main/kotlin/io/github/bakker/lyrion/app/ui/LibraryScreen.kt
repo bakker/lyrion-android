@@ -6,7 +6,7 @@
  * License, or (at your option) any later version. See the LICENSE file for details.
  */
 
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 
 package io.github.bakker.lyrion.app.ui
 
@@ -17,12 +17,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -74,6 +77,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.bakker.lyrion.core.rpc.BrowseCategory
 import io.github.bakker.lyrion.core.rpc.BrowseMode
+import io.github.bakker.lyrion.core.rpc.ExtraPage
+import io.github.bakker.lyrion.core.rpc.MixType
+import io.github.bakker.lyrion.core.rpc.Pin
+import io.github.bakker.lyrion.core.rpc.Pins
 import io.github.bakker.lyrion.core.rpc.LibraryItem
 import io.github.bakker.lyrion.core.rpc.LibraryKind
 import io.github.bakker.lyrion.core.rpc.QueueAction
@@ -214,12 +221,12 @@ private fun LibraryHome(state: UiState, ui: PlayerUi) {
             }
         }
         HomeSection(PlayerIcons.MusicNote, "Explore")
-        // lms-material's top level (My Music, Radio, Favorites, Apps, Extras) with Bart's pinned
-        // Random Releases and New Music, then what is on the phone.
-        val tiles = buildList<Triple<ImageVector, String, () -> Unit>> {
+        // As lms-material's Home: what is pinned first (Random Releases and New Music to start
+        // with), then the top level (My Music, Radio, Favorites, Apps, Extras), then the phone.
+        var renaming by remember { mutableStateOf<Pin?>(null) }
+        var unpinning by remember { mutableStateOf<Pin?>(null) }
+        val top = buildList<Triple<ImageVector, String, () -> Unit>> {
             add(Triple(PlayerIcons.LibraryMusic, "My Music") { ui.libraryOpen(LibraryView.MyMusic()) })
-            add(Triple(LmsIcons.DiceRelease, "Random Releases") { ui.libraryOpen(LibraryView.Category(BrowseCategory.RandomReleases)) })
-            add(Triple(PlayerIcons.NewReleases, "New Music") { ui.libraryOpen(LibraryView.Category(BrowseCategory.NewMusic)) })
             TopMenu.entries.forEach { top ->
                 add(Triple(top.icon, top.title) { ui.libraryOpen(LibraryView.Menu(top.title, top.command, top)) })
             }
@@ -228,8 +235,57 @@ private fun LibraryHome(state: UiState, ui: PlayerUi) {
                 add(Triple(PlayerIcons.DownloadDone, "On this phone") { ui.libraryOpen(LibraryView.Downloads) })
             }
         }
-        TileRows(tiles) { (icon, label, open) -> ExploreTile(icon, label, Modifier.weight(1f), open) }
+        val tiles: List<Any> = state.pins + top
+        TileRows(tiles) { tile ->
+            if (tile is Pin) {
+                ExploreTile(
+                    pinIcon(tile),
+                    tile.title,
+                    Modifier.weight(1f),
+                    image = tile.icon?.let { ui.browseImageUrl(it, 300) },
+                    authHeader = ui.artworkAuthHeader(),
+                    menu = { close ->
+                        // lms-material's pinned-item menu: Play for what plays, then Rename and Un-pin.
+                        if (tile.kind == Pin.Kind.Station || tile.kind == Pin.Kind.SavedMix) {
+                            DropdownMenuItem(
+                                text = { Text("Play") },
+                                leadingIcon = { Icon(PlayerIcons.Play, contentDescription = null) },
+                                onClick = { close(); openPin(tile, ui) },
+                            )
+                            HorizontalDivider()
+                        }
+                        if (tile.kind != Pin.Kind.SavedMix) {
+                            DropdownMenuItem(
+                                text = { Text("Rename") },
+                                leadingIcon = { Icon(LmsIcons.Edit, contentDescription = null) },
+                                onClick = { close(); renaming = tile },
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("Un-pin from home screen") },
+                            leadingIcon = { Icon(LmsIcons.Unpin, contentDescription = null) },
+                            onClick = { close(); unpinning = tile },
+                        )
+                    },
+                ) { openPin(tile, ui) }
+            } else {
+                @Suppress("UNCHECKED_CAST")
+                val (icon, label, open) = tile as Triple<ImageVector, String, () -> Unit>
+                ExploreTile(icon, label, Modifier.weight(1f), onClick = open)
+            }
+        }
         Spacer(Modifier.height(88.dp))
+        renaming?.let { pin ->
+            RenameDialog(pin.title, onDismiss = { renaming = null }) { ui.renamePin(pin.id, it); renaming = null }
+        }
+        unpinning?.let { pin ->
+            AlertDialog(
+                onDismissRequest = { unpinning = null },
+                text = { Text("Un-pin '${pin.title}'?") },
+                confirmButton = { TextButton(onClick = { ui.unpinFromHome(pin.id); unpinning = null }) { Text("Un-pin") } },
+                dismissButton = { TextButton(onClick = { unpinning = null }) { Text("Cancel") } },
+            )
+        }
     }
 }
 
@@ -291,13 +347,35 @@ private fun AlbumCard(item: LibraryItem, ui: PlayerUi, groupDiscs: Boolean) {
     }
 }
 
+/**
+ * A Home or My Music tile: lms-material's icon (or the server's image), its name, and with [menu]
+ * a long press opens its menu (Pin, Rename, Un-pin...).
+ */
 @Composable
-private fun ExploreTile(icon: ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
+private fun ExploreTile(
+    icon: ImageVector,
+    label: String,
+    modifier: Modifier,
+    image: String? = null,
+    authHeader: String? = null,
+    menu: (@Composable (close: () -> Unit) -> Unit)? = null,
+    onClick: () -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
     Column(
-        modifier.clip(MaterialTheme.shapes.medium).clickable(onClick = onClick).padding(vertical = 16.dp, horizontal = 4.dp),
+        modifier.clip(MaterialTheme.shapes.medium)
+            .combinedClickable(onClick = onClick, onLongClick = if (menu != null) ({ open = true }) else null)
+            .padding(vertical = 16.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(72.dp))
+        if (image != null) {
+            Box(Modifier.size(72.dp).clip(MaterialTheme.shapes.small)) { CoverImage(image, authHeader, Modifier.fillMaxSize()) }
+        } else {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(72.dp))
+        }
+        if (menu != null) {
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) { menu { open = false } }
+        }
         Text(
             label,
             style = MaterialTheme.typography.bodyLarge,
@@ -331,25 +409,88 @@ private fun MyMusic(state: UiState, ui: PlayerUi, view: LibraryView.MyMusic) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         BrowseMode.Section.entries.forEach { section ->
             val entries = shown.filter { it.section == section }.map { mode ->
-                MusicTile(mode.weight, mode.icon, mode.title) { ui.libraryOpen(mode.view(filter)) }
+                MusicTile(mode.weight, mode.icon, mode.title, if (filter == null) Pins.mode(mode) else null) { ui.libraryOpen(mode.view(filter)) }
             }.toMutableList()
             if (section == BrowseMode.Section.Other && randomMix) {
-                entries += MusicTile(RANDOM_MIX_WEIGHT, LmsIcons.DiceMultiple, "Random Mix") { ui.libraryOpen(LibraryView.RandomMixes) }
+                entries += MusicTile(RANDOM_MIX_WEIGHT, LmsIcons.DiceMultiple, "Random Mix", Pins.randomMixes()) { ui.libraryOpen(LibraryView.RandomMixes) }
             }
             if (entries.isEmpty()) return@forEach
             HomeSection(section.icon, section.title)
             TileRows(entries.sortedWith(compareBy({ it.weight }, { it.title.lowercase() }))) { tile ->
-                ExploreTile(tile.icon, tile.title, Modifier.weight(1f), tile.open)
+                val pin = tile.pin
+                ExploreTile(
+                    tile.icon,
+                    tile.title,
+                    Modifier.weight(1f),
+                    // lms-material's My Music items have one menu entry: Pin / Un-pin.
+                    menu = pin?.let { p -> { close -> PinMenuItem(p, state.pins.any { it.id == p.id }, ui, close) } },
+                    onClick = tile.open,
+                )
             }
         }
         Spacer(Modifier.height(88.dp))
     }
 }
 
-private class MusicTile(val weight: Double, val icon: ImageVector, val title: String, val open: () -> Unit)
+private class MusicTile(val weight: Double, val icon: ImageVector, val title: String, val pin: Pin?, val open: () -> Unit)
 
 /** The Random Mix plugin's menu weight (Slim/Plugin/RandomPlay/Plugin.pm MENU_WEIGHT). */
 private const val RANDOM_MIX_WEIGHT = 60.0
+
+/** Opens a pinned entry the way its original opens: a list, an Extras page, or plays a station or mix. */
+private fun openPin(pin: Pin, ui: PlayerUi) {
+    when (pin.kind) {
+        Pin.Kind.Category -> BrowseCategory.entries.firstOrNull { it.name == pin.name }?.let { ui.libraryOpen(LibraryView.Category(it)) }
+        Pin.Kind.Mode -> pin.mode?.let { ui.libraryOpen(it.view(null).retitled(pin.title)) }
+        Pin.Kind.Menu -> pin.command?.let { ui.libraryOpen(LibraryView.Menu(pin.title, it)) }
+        Pin.Kind.Station -> ui.playPinnedStation(pin)
+        Pin.Kind.Extra -> pin.url?.let { ui.openExtra(ExtraPage(pin.name ?: pin.id, pin.title, it, pin.icon)) }
+        Pin.Kind.SavedMix -> pin.name?.let { ui.playSavedMix(it) }
+        Pin.Kind.RandomMixes -> ui.libraryOpen(LibraryView.RandomMixes)
+    }
+}
+
+/** A renamed pin shows its own name on the page it opens. */
+private fun LibraryView.retitled(title: String): LibraryView = when (this) {
+    is LibraryView.Query -> copy(title = title)
+    is LibraryView.Menu -> copy(title = title)
+    else -> this
+}
+
+/** lms-material's icon for a pinned entry: its original's. */
+private fun pinIcon(pin: Pin): ImageVector = when (pin.kind) {
+    Pin.Kind.Category -> BrowseCategory.entries.firstOrNull { it.name == pin.name }?.icon ?: LmsIcons.List
+    Pin.Kind.Mode -> pin.mode?.icon ?: LmsIcons.List
+    Pin.Kind.Menu -> LmsIcons.List
+    Pin.Kind.Station -> PlayerIcons.MusicNote
+    Pin.Kind.Extra -> LmsIcons.Extension
+    Pin.Kind.SavedMix -> (MixType.of(pin.mixType) ?: MixType.Tracks).icon
+    Pin.Kind.RandomMixes -> LmsIcons.DiceMultiple
+}
+
+/** Pin to / Un-pin from home screen, for a menu. */
+@Composable
+internal fun PinMenuItem(pin: Pin, pinned: Boolean, ui: PlayerUi, close: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(if (pinned) "Un-pin from home screen" else "Pin to home screen") },
+        leadingIcon = { Icon(if (pinned) LmsIcons.Unpin else LmsIcons.Pin, contentDescription = null) },
+        onClick = { close(); if (pinned) ui.unpinFromHome(pin.id) else ui.pinToHome(pin) },
+    )
+}
+
+/** lms-material's Rename prompt. */
+@Composable
+private fun RenameDialog(current: String, onDismiss: () -> Unit, onRename: (String) -> Unit) {
+    var name by rememberSaveable { mutableStateOf(current) }
+    val ok = name.isNotBlank() && name.trim() != current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Rename") },
+        text = { OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true) },
+        confirmButton = { TextButton(onClick = { onRename(name.trim()) }, enabled = ok) { Text("Rename") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
 
 /** What opening a My Music entry shows: a list of its own, or LMS's generic menu (Music folder, plugins). */
 private fun BrowseMode.view(filter: String?): LibraryView {
