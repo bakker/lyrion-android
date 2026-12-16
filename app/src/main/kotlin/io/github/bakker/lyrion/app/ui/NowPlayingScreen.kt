@@ -200,13 +200,14 @@ private fun ProgressRow(position: Double, duration: Double?, onSeek: (Double) ->
     }
 }
 
-/** lms-material's repeat icons: off, one track, the queue, Don't Stop The Music (∞). */
+/** lms-material's repeat icons: off, one track, the queue, Don't Stop The Music (∞), Random Mix (dice). */
 internal val RepeatState.icon: ImageVector
     get() = when (this) {
         RepeatState.Off -> LmsIcons.RepeatOff
         RepeatState.Track -> PlayerIcons.RepeatOne
         RepeatState.Queue -> PlayerIcons.Repeat
         RepeatState.DontStopTheMusic -> LmsIcons.AllInclusive
+        RepeatState.RandomMix -> LmsIcons.DiceMultiple
     }
 
 /** lms-material's shuffle icons: off, by track, by release. */
@@ -235,6 +236,7 @@ private fun TransportRow(status: PlayerStatus, repeat: RepeatState, ui: PlayerUi
                 RepeatState.Track -> "track"
                 RepeatState.Queue -> "queue"
                 RepeatState.DontStopTheMusic -> "DSTM"
+                RepeatState.RandomMix -> "random"
             },
             description = repeat.label,
             onClick = ui::cycleRepeat,

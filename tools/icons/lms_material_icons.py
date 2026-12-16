@@ -136,6 +136,14 @@ ICONS = {
     "Eversolo": ("svg", "eversolo"),
     "HqPlayer": ("svg", "hqplayer"),
     "Platin": ("svg", "platin"),
+    # Random Mix (js/browse-functions.js, randommix-dialog.js, browse-resp.js, actions.js "nrm")
+    "DiceMultiple": ("svg", "dice-multiple"),
+    "DicePlus": ("svg", "dice-plus"),
+    "RandomTracks": ("svg", "random-tracks"),
+    "RandomReleases": ("svg", "random-releases"),
+    "RandomArtists": ("svg", "random-artists"),
+    "RandomYear": ("svg", "random-year"),
+    "RandomWorks": ("svg", "random-works"),
 }
 
 NUM = r"-?(?:\d+\.?\d*|\.\d+)(?:e-?\d+)?"

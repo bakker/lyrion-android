@@ -68,6 +68,11 @@ data class PlayerStatus(
      * playback moves to another entry), so a client knows when to fetch the queue again.
      */
     val playlistTimestamp: Double? = null,
+    /**
+     * LMS "randomplay": true while a Random Mix runs on this player, false when the Random Mix
+     * plugin is on the server but idle here, null when the plugin isn't loaded.
+     */
+    val randomPlay: Boolean? = null,
 )
 
 /** LMS "playlist shuffle": 0 off, 1 by track, 2 by release (album). */

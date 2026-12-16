@@ -176,7 +176,7 @@ private val SbVerb.label: String
     }
 
 @Composable
-private fun ListIcon(icon: ImageVector) {
+internal fun ListIcon(icon: ImageVector) {
     Box(Modifier.size(48.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
         Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
