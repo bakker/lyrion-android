@@ -73,7 +73,7 @@ fun WebSettingsScreen(state: UiState, vm: MainViewModel) {
     val server = state.endpoint ?: state.server
     val colors = MaterialTheme.colorScheme
     val shellOptions = remember(colors, page, state.status?.version) {
-        shellOptions(colors, if (page.isPlayer) "player" else "server", state.status?.version)
+        shellOptions(colors, page.kind, state.status?.version)
     }
     var webView by remember { mutableStateOf<WebView?>(null) }
     var forbidden by remember(page.url) { mutableStateOf(false) }

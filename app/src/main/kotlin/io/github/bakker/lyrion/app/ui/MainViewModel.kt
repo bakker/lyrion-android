@@ -39,6 +39,18 @@ import kotlinx.coroutines.flow.drop
 import io.github.bakker.lyrion.core.model.PlayerStatus
 import io.github.bakker.lyrion.core.model.ServerStatus
 import io.github.bakker.lyrion.core.rpc.LmsClient
+import io.github.bakker.lyrion.core.rpc.ExtraPage
+import io.github.bakker.lyrion.core.rpc.SbCommand
+import io.github.bakker.lyrion.core.rpc.SbItem
+import io.github.bakker.lyrion.core.rpc.SbPage
+import io.github.bakker.lyrion.core.rpc.SbVerb
+import io.github.bakker.lyrion.core.rpc.SlimBrowse
+import io.github.bakker.lyrion.core.rpc.TopMenu
+import io.github.bakker.lyrion.core.rpc.addFavorite
+import io.github.bakker.lyrion.core.rpc.deleteFavorite
+import io.github.bakker.lyrion.core.rpc.extras
+import io.github.bakker.lyrion.core.rpc.slimBrowse
+import io.github.bakker.lyrion.core.rpc.slimRun
 import io.github.bakker.lyrion.core.rpc.WebSettings
 import io.github.bakker.lyrion.core.rpc.LmsException
 import io.github.bakker.lyrion.core.rpc.PlayerControl
@@ -137,6 +149,13 @@ sealed interface LibraryView {
     data object Downloads : LibraryView
     /** One downloaded playlist or album, played from the phone. */
     data class Downloaded(val kind: OfflineKind, val item: LibraryItem) : LibraryView
+    /**
+     * A SlimBrowse list: Radio, Favorites, Apps and every page below them, as lms-material browses
+     * them. [top] marks the first page of one of those.
+     */
+    data class Menu(val title: String, val command: SbCommand, val top: TopMenu? = null) : LibraryView
+    /** lms-material's Extras: plugin pages, opened in the app. */
+    data object Extras : LibraryView
 }
 
 data class UiState(
@@ -175,6 +194,10 @@ data class UiState(
     val queue: QueuePage? = null,
     val libraryStack: List<LibraryView> = emptyList(),
     val libraryItems: List<LibraryItem>? = null,
+    /** The SlimBrowse list shown by a [LibraryView.Menu]; null while loading. */
+    val browsePage: SbPage? = null,
+    /** lms-material's Extras; null while loading. */
+    val extras: List<ExtraPage>? = null,
     val searchResults: SearchResults? = null,
     /** Short confirmation such as "Added to queue", cleared on the next action. */
     val libraryMessage: String? = null,
@@ -265,6 +288,8 @@ data class WebSettingsPage(
     val title: String,
     val returnTo: Screen,
     val isPlayer: Boolean,
+    /** How the page is dressed (lms-settings-shell.js): player, server, or extra for plugin pages. */
+    val kind: String = if (isPlayer) "player" else "server",
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application), PlayerUi {
@@ -1297,7 +1322,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
 
     override fun libraryOpen(view: LibraryView) {
         _state.update {
-            it.copy(libraryStack = it.libraryStack + view, libraryItems = null, searchResults = null, libraryMessage = null)
+            it.copy(libraryStack = it.libraryStack + view, libraryItems = null, browsePage = null, searchResults = null, libraryMessage = null)
         }
         loadLibrary(view)
     }
@@ -1402,14 +1427,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
             _state.update { it.copy(screen = Screen.NowPlaying, libraryStack = emptyList()) }
             return
         }
-        _state.update { it.copy(libraryStack = stack, libraryItems = null, searchResults = null, libraryMessage = null) }
+        _state.update { it.copy(libraryStack = stack, libraryItems = null, browsePage = null, searchResults = null, libraryMessage = null) }
         loadLibrary(stack.last())
     }
 
     /** Loads the current library page again, e.g. for a new set of random releases. */
     override fun libraryRefresh() {
         val view = state.value.libraryStack.lastOrNull() ?: return
-        _state.update { it.copy(libraryItems = null, libraryMessage = null) }
+        _state.update { it.copy(libraryItems = null, browsePage = null, libraryMessage = null) }
         loadLibrary(view)
     }
 
@@ -1511,6 +1536,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
                 return@launch
             }
             if (view == LibraryView.MyMusic) return@launch
+            if (view is LibraryView.Menu) {
+                loadMenu(lms, view)
+                return@launch
+            }
+            if (view == LibraryView.Extras) {
+                try {
+                    val extras = lms.extras().sortedBy { it.title.lowercase() }
+                    if (isShowing(view)) _state.update { it.copy(extras = extras) }
+                } catch (e: IOException) {
+                    AppLog.w(TAG, "Extras request failed", e)
+                    _state.update { it.copy(extras = emptyList(), libraryMessage = "Could not load: ${e.message}") }
+                }
+                return@launch
+            }
             if (view is LibraryView.Category && view.category == BrowseCategory.RandomReleases) {
                 loadRandomReleases(lms, view)
                 return@launch
@@ -1540,6 +1579,121 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
                     _state.update { it.copy(libraryMessage = "The server can't be reached: showing the list saved on this phone.") }
                 }
             }
+        }
+    }
+
+    // --- Radio, Favorites, Apps: LMS's SlimBrowse menus, as lms-material browses them --------------
+
+    private suspend fun loadMenu(lms: LmsClient, view: LibraryView.Menu) {
+        try {
+            val page = lms.slimBrowse(state.value.selectedPlayerId, view.command, count = BROWSE_PAGE)
+            if (isShowing(view)) _state.update { it.copy(browsePage = page) }
+        } catch (e: IOException) {
+            AppLog.w(TAG, "Browse request failed", e)
+            if (isShowing(view)) {
+                _state.update { it.copy(browsePage = SbPage(emptyList(), 0), libraryMessage = "Could not load: ${e.message}") }
+            }
+        }
+    }
+
+    /**
+     * An item of a SlimBrowse list tapped, as lms-material's click: open what it leads to, play it
+     * when that is all it does, or run it and show what LMS asks for next. [term] fills a search.
+     */
+    override fun browseTap(item: SbItem, term: String?) {
+        val page = state.value.browsePage ?: return
+        if (item.isHeader || (item.isText && item.actions["go"] == null)) return
+        if (item.goAction == "play" || item.goAction == "playControl") return browseRun(item, SbVerb.Play)
+        // A station or track with nothing below it: tapping plays it.
+        if ((item.isAudio || item.type == "audio") && !item.hasItems && SlimBrowse.offers(item, SbVerb.Play, page.base)) {
+            return browseRun(item, SbVerb.Play)
+        }
+        val go = SlimBrowse.command(item, SbVerb.Go, page.base, term)
+        when {
+            go == null -> if (item.isPlayable) browseRun(item, SbVerb.Play)
+            // A command that does something rather than list: run it, then follow nextWindow.
+            go.nextWindow != null || item.actions["do"] != null -> runCommand(go, item.title)
+            else -> libraryOpen(LibraryView.Menu(if (term != null) "${item.title}: $term" else item.title, go))
+        }
+    }
+
+    /** Play, Play next, Add or More for a SlimBrowse item, from its menu. */
+    override fun browseRun(item: SbItem, verb: SbVerb) {
+        val page = state.value.browsePage ?: return
+        val command = SlimBrowse.command(item, verb, page.base) ?: return
+        if (verb == SbVerb.More) {
+            libraryOpen(LibraryView.Menu(item.title, command))
+            return
+        }
+        val done = when (verb) {
+            SbVerb.Play -> "Playing ${item.title}"
+            SbVerb.PlayNext -> "${item.title} plays next"
+            SbVerb.Add -> "Added ${item.title} to the queue"
+            else -> null
+        }
+        runCommand(command, done)
+    }
+
+    private fun runCommand(command: SbCommand, done: String?) {
+        val lms = client ?: return
+        val id = state.value.selectedPlayerId
+        viewModelScope.launch {
+            try {
+                lms.slimRun(id, command)
+                when (command.nextWindow) {
+                    "parent" -> libraryBack()
+                    "grandparent" -> { libraryBack(); libraryBack() }
+                    "refresh", "refreshOrigin" -> libraryRefresh()
+                    "nowPlaying" -> showNowPlaying()
+                    "home" -> openLibrary()
+                    else -> if (done != null) _state.update { it.copy(libraryMessage = done) }
+                }
+                id?.let { fetchStatus(it) }
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Browse command failed", e)
+                _state.update { it.copy(libraryMessage = "Could not do that: ${e.message}") }
+            }
+        }
+    }
+
+    /** lms-material's Add to favorites / Remove from favorites. */
+    override fun browseFavorite(item: SbItem, add: Boolean) {
+        val lms = client ?: return
+        viewModelScope.launch {
+            try {
+                if (add) {
+                    val added = lms.addFavorite(item)
+                    _state.update { it.copy(libraryMessage = if (added) "Added to favorites" else "Already in favorites") }
+                } else {
+                    lms.deleteFavorite(item.favoriteId ?: return@launch)
+                    _state.update { it.copy(libraryMessage = "Removed ${item.title} from favorites") }
+                    libraryRefresh()
+                }
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Favorites command failed", e)
+                _state.update { it.copy(libraryMessage = "Could not do that: ${e.message}") }
+            }
+        }
+    }
+
+    override fun browseImageUrl(icon: String?, size: Int): String? =
+        state.value.endpoint?.let { SlimBrowse.imageUrl(it, icon, size) }
+
+    /** An Extras page, in the app's dressed web view, for the selected player (as lms-material). */
+    override fun openExtra(page: ExtraPage) {
+        val cfg = state.value.endpoint ?: return
+        val player = state.value.selectedPlayerId
+        val path = page.url.removePrefix("/")
+        val join = when {
+            player == null -> ""
+            path.endsWith("?") || path.endsWith("&") -> ""
+            path.contains('?') -> "&"
+            else -> "?"
+        }
+        val url = cfg.baseUrl + path + if (player != null) join + "player=" + java.net.URLEncoder.encode(player, "UTF-8") else ""
+        val title = listOfNotNull(page.title, state.value.status?.players?.firstOrNull { it.id == player }?.name).joinToString(" · ")
+        _state.update {
+            it.copy(webSettings = WebSettingsPage(url, url, title, it.screen, isPlayer = false, kind = "extra"), screen = Screen.WebSettings)
         }
     }
 
@@ -1724,5 +1878,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
 
     private companion object {
         const val TAG = "Main"
+        /** Items fetched per SlimBrowse list, as lms-material's first batch. */
+        const val BROWSE_PAGE = 200
     }
 }

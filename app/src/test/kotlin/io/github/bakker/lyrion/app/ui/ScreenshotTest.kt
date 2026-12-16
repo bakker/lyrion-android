@@ -44,6 +44,10 @@ import io.github.bakker.lyrion.core.rpc.MusicInfo
 import io.github.bakker.lyrion.core.rpc.QueueAction
 import io.github.bakker.lyrion.core.rpc.QueueItem
 import io.github.bakker.lyrion.core.rpc.QueuePage
+import io.github.bakker.lyrion.core.rpc.SbAction
+import io.github.bakker.lyrion.core.rpc.SbItem
+import io.github.bakker.lyrion.core.rpc.SbPage
+import io.github.bakker.lyrion.core.rpc.TopMenu
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -126,6 +130,35 @@ class ScreenshotTest {
 
     @Test fun myMusic() = shot("my-music") {
         LibraryContent(playing.copy(screen = Screen.Library, libraryStack = listOf(LibraryView.Home, LibraryView.MyMusic)), Ui, greenCover)
+    }
+
+    /** Radio (a SlimBrowse list): a search field, folders and playable stations with their menu. */
+    @Test fun radio() = shot("radio") {
+        val play = SbAction(listOf("tunein", "playlist", "play"), itemsParams = "params")
+        val station = { title: String, sub: String, id: String ->
+            SbItem(title, sub, type = "audio", isAudio = true, paramSets = mapOf("params" to mapOf("item_id" to id)))
+        }
+        LibraryContent(
+            playing.copy(
+                screen = Screen.Library,
+                libraryStack = listOf(LibraryView.Home, LibraryView.Menu("Radio", TopMenu.Radio.command, TopMenu.Radio)),
+                browsePage = SbPage(
+                    listOf(
+                        SbItem("Search TuneIn", input = true),
+                        SbItem("Local Radio", type = "link", hasItems = true),
+                        SbItem("Music", type = "link", hasItems = true),
+                        SbItem("Stations", type = "header"),
+                        station("Radio 1", "BBC", "0.1"),
+                        station("Studio Brussel", "VRT", "0.2"),
+                        station("Klara", "VRT", "0.3"),
+                    ),
+                    7,
+                    base = mapOf("play" to play, "add" to play.copy(cmd = listOf("tunein", "playlist", "add"))),
+                ),
+            ),
+            Ui,
+            greenCover,
+        )
     }
 
     @Test fun trackInfo() = shot("track-info") { TrackInfoContent(playing.copy(screen = Screen.TrackInfo), Ui, greenCover) }

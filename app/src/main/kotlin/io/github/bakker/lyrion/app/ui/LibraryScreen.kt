@@ -76,6 +76,7 @@ import io.github.bakker.lyrion.core.rpc.BrowseCategory
 import io.github.bakker.lyrion.core.rpc.LibraryItem
 import io.github.bakker.lyrion.core.rpc.LibraryKind
 import io.github.bakker.lyrion.core.rpc.QueueAction
+import io.github.bakker.lyrion.core.rpc.TopMenu
 
 @Composable
 fun LibraryScreen(state: UiState, vm: MainViewModel) {
@@ -99,6 +100,8 @@ fun LibraryContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
         is LibraryView.PlaylistTracks -> view.playlist.title
         LibraryView.Downloads -> "On this phone"
         is LibraryView.Downloaded -> view.item.title
+        is LibraryView.Menu -> view.title
+        LibraryView.Extras -> "Extras"
     }
     val home = state.libraryStack.firstOrNull() ?: LibraryView.Home
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -109,7 +112,7 @@ fun LibraryContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
         bottomBar = { MiniPlayer(state, ui, cover, LmsIcons.QueueMusicOutline, "Queue", ui::openQueue) },
     ) {
         SubToolbar(title, onBack = if (state.libraryStack.size <= 1) null else ui::libraryBack) {
-            if (view == LibraryView.Category(BrowseCategory.RandomReleases)) {
+            if (view == LibraryView.Category(BrowseCategory.RandomReleases) || view is LibraryView.Menu) {
                 IconButton(onClick = ui::libraryRefresh) { Icon(LmsIcons.Refresh, contentDescription = "Reload") }
             }
         }
@@ -121,6 +124,8 @@ fun LibraryContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
                 is LibraryView.Category -> if (view.category.showsAlbums) AlbumGrid(state, ui) else ItemList(state, ui, view)
                 is LibraryView.Albums, is LibraryView.WorkAlbums -> AlbumGrid(state, ui, view)
                 LibraryView.Downloads -> DownloadsList(state, ui)
+                is LibraryView.Menu -> SlimBrowseList(state, ui, view)
+                LibraryView.Extras -> ExtrasList(state, ui)
                 else -> ItemList(state, ui, view)
             }
             if ((view == LibraryView.Home || view == LibraryView.MyMusic) && home == LibraryView.Home) {
@@ -188,21 +193,21 @@ private fun LibraryHome(state: UiState, ui: PlayerUi) {
             }
         }
         HomeSection(PlayerIcons.MusicNote, "Explore")
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp)) {
-            ExploreTile(PlayerIcons.LibraryMusic, "My Music", Modifier.weight(1f)) { ui.libraryOpen(LibraryView.MyMusic) }
-            ExploreTile(LmsIcons.DiceRelease, "Random Releases", Modifier.weight(1f)) {
-                ui.libraryOpen(LibraryView.Category(BrowseCategory.RandomReleases))
+        // lms-material's top level (My Music, Radio, Favorites, Apps, Extras) with Bart's pinned
+        // Random Releases and New Music, then what is on the phone.
+        val tiles = buildList<Triple<ImageVector, String, () -> Unit>> {
+            add(Triple(PlayerIcons.LibraryMusic, "My Music") { ui.libraryOpen(LibraryView.MyMusic) })
+            add(Triple(LmsIcons.DiceRelease, "Random Releases") { ui.libraryOpen(LibraryView.Category(BrowseCategory.RandomReleases)) })
+            add(Triple(PlayerIcons.NewReleases, "New Music") { ui.libraryOpen(LibraryView.Category(BrowseCategory.NewMusic)) })
+            TopMenu.entries.forEach { top ->
+                add(Triple(top.icon, top.title) { ui.libraryOpen(LibraryView.Menu(top.title, top.command, top)) })
             }
-            ExploreTile(PlayerIcons.NewReleases, "New Music", Modifier.weight(1f)) {
-                ui.libraryOpen(LibraryView.Category(BrowseCategory.NewMusic))
+            add(Triple(LmsIcons.Extension, "Extras") { ui.libraryOpen(LibraryView.Extras) })
+            if (state.offline.collections.isNotEmpty()) {
+                add(Triple(PlayerIcons.DownloadDone, "On this phone") { ui.libraryOpen(LibraryView.Downloads) })
             }
         }
-        if (state.offline.collections.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-                ExploreTile(PlayerIcons.DownloadDone, "On this phone", Modifier.weight(1f)) { ui.libraryOpen(LibraryView.Downloads) }
-                Spacer(Modifier.weight(2f))
-            }
-        }
+        TileRows(tiles) { (icon, label, open) -> ExploreTile(icon, label, Modifier.weight(1f), open) }
         Spacer(Modifier.height(88.dp))
     }
 }
