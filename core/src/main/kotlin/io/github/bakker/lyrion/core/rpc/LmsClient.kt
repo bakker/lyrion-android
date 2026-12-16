@@ -98,6 +98,21 @@ class LmsClient(
         }
     }
 
+    /** A plain HTTP GET of [path] on the server (e.g. updateinfo.json), as text. */
+    suspend fun getText(path: String): String {
+        val builder = Request.Builder().url(config.baseUrl + path.removePrefix("/"))
+        if (!config.username.isNullOrEmpty()) {
+            builder.header("Authorization", Credentials.basic(config.username, config.password.orEmpty()))
+        }
+        val call = http.newCall(builder.build())
+        return withContext(Dispatchers.IO) {
+            call.await().use { response ->
+                if (!response.isSuccessful) throw LmsException("HTTP ${response.code}", response.code)
+                response.body.string()
+            }
+        }
+    }
+
     /** Server version, library totals and all known players. */
     suspend fun serverStatus(maxPlayers: Int = 999): ServerStatus =
         parseServerStatus(request(null, "serverstatus", 0, maxPlayers))

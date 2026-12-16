@@ -128,6 +128,8 @@ class MainActivity : ComponentActivity() {
                     Screen.WebSettings -> WebSettingsScreen(state, viewModel)
                     Screen.RemoteAccess -> RemoteAccessScreen(state, viewModel)
                     Screen.MediaQuality -> MediaQualityScreen(state, viewModel)
+                    Screen.ManagePlayers -> ManagePlayersScreen(state, viewModel)
+                    Screen.Information -> InformationScreen(state, viewModel)
                 }
             }
         }

@@ -37,9 +37,21 @@ import io.github.bakker.lyrion.app.remote.RemoteAccessException
 import io.github.bakker.lyrion.app.remote.RemoteMode
 import kotlinx.coroutines.flow.drop
 import io.github.bakker.lyrion.core.model.PlayerStatus
+import io.github.bakker.lyrion.core.model.PlayMode
+import io.github.bakker.lyrion.core.rpc.syncWith
+import io.github.bakker.lyrion.core.rpc.unsync
 import io.github.bakker.lyrion.core.model.ServerStatus
 import io.github.bakker.lyrion.core.rpc.LmsClient
 import io.github.bakker.lyrion.core.rpc.ExtraPage
+import io.github.bakker.lyrion.core.rpc.ManagedPlayer
+import io.github.bakker.lyrion.core.rpc.ScanType
+import io.github.bakker.lyrion.core.rpc.ServerInformation
+import io.github.bakker.lyrion.core.rpc.managedPlayers
+import io.github.bakker.lyrion.core.rpc.rescan
+import io.github.bakker.lyrion.core.rpc.restartServer
+import io.github.bakker.lyrion.core.rpc.serverInformation
+import io.github.bakker.lyrion.core.rpc.toAllPlayers
+import io.github.bakker.lyrion.core.rpc.updatePlugins
 import io.github.bakker.lyrion.core.rpc.BrowseMode
 import io.github.bakker.lyrion.core.rpc.LibraryQuery
 import io.github.bakker.lyrion.core.rpc.browseModes
@@ -127,7 +139,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class Screen { Setup, Players, NowPlaying, Queue, Library, TrackInfo, BugReport, Settings, InterfaceSettings, PlayerSettings, WebSettings, RemoteAccess, MediaQuality }
+enum class Screen { Setup, Players, NowPlaying, Queue, Library, TrackInfo, BugReport, Settings, InterfaceSettings, PlayerSettings, WebSettings, RemoteAccess, MediaQuality, ManagePlayers, Information }
 
 /** The screens framed by the player drawer and top bar, between which the player stays followed. */
 val PLAYER_SCREENS = setOf(Screen.NowPlaying, Screen.Queue, Screen.Library, Screen.TrackInfo)
@@ -207,6 +219,12 @@ data class UiState(
     val browsePage: SbPage? = null,
     /** My Music as the server lists it; empty when the server can't say (no Material Skin plugin). */
     val browseModes: List<BrowseMode>? = null,
+    /** Manage players: every connected player with what it is doing; null while loading. */
+    val managedPlayers: List<ManagedPlayer>? = null,
+    /** lms-material's Information page; null while loading. */
+    val information: ServerInformation? = null,
+    /** The screen Manage players or Information returns to. */
+    val pageReturn: Screen = Screen.NowPlaying,
     /** lms-material's Extras; null while loading. */
     val extras: List<ExtraPage>? = null,
     val searchResults: SearchResults? = null,
@@ -303,7 +321,7 @@ data class WebSettingsPage(
     val kind: String = if (isPlayer) "player" else "server",
 )
 
-class MainViewModel(application: Application) : AndroidViewModel(application), PlayerUi {
+class MainViewModel(application: Application) : AndroidViewModel(application), PlayerUi, PlayerManagerUi, InformationUi {
     private val app = application as LyrionApp
     private val _state = MutableStateFlow(
         UiState(
@@ -1438,8 +1456,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
             _state.update { it.copy(screen = Screen.NowPlaying, libraryStack = emptyList()) }
             return
         }
-        _state.update { it.copy(libraryStack = stack, libraryItems = null, browsePage = null, searchResults = null, libraryMessage = null) }
-        loadLibrary(stack.last())
+        // Back shows the list as it was left, as lms-material's history does: Random Releases keeps
+        // its set until the refresh button asks for a new one.
+        shownLists.keys.retainAll(stack.toSet())
+        shownPages.keys.retainAll(stack.toSet())
+        val view = stack.last()
+        val items = shownLists[view]
+        val page = shownPages[view]
+        _state.update {
+            it.copy(libraryStack = stack, libraryItems = items, browsePage = page, searchResults = null, libraryMessage = null)
+        }
+        if (items == null && page == null) loadLibrary(view)
     }
 
     /** Loads the current library page again, e.g. for a new set of random releases. */
@@ -1618,7 +1645,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
     private suspend fun loadMenu(lms: LmsClient, view: LibraryView.Menu) {
         try {
             val page = lms.slimBrowse(state.value.selectedPlayerId, view.command, count = BROWSE_PAGE)
-            if (isShowing(view)) _state.update { it.copy(browsePage = page) }
+            if (isShowing(view)) {
+                shownPages[view] = page
+                _state.update { it.copy(browsePage = page) }
+            }
         } catch (e: IOException) {
             AppLog.w(TAG, "Browse request failed", e)
             if (isShowing(view)) {
@@ -1728,6 +1758,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         }
     }
 
+    /** What each page in the Browse history showed, for Back. */
+    private val shownLists = mutableMapOf<LibraryView, List<LibraryItem>>()
+    private val shownPages = mutableMapOf<LibraryView, SbPage>()
+
     /** Library lists stored on the phone, per server; cleared when the server rescans its library. */
     private val libraryCache by lazy { LibraryCache(java.io.File(app.cacheDir, "library")) }
 
@@ -1752,6 +1786,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
 
     private fun showLibrary(view: LibraryView, items: List<LibraryItem>) {
         if (!isShowing(view)) return
+        if (view != LibraryView.Home) shownLists[view] = items
         _state.update {
             if (view == LibraryView.Home) it.copy(newMusic = items) else it.copy(libraryItems = items)
         }
@@ -1893,6 +1928,181 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
             if (failed.isNotEmpty()) {
                 _state.update { it.copy(error = "Could not set the sleep timer on ${failed.joinToString { p -> p.name }}.") }
             }
+        }
+    }
+
+    // --- Manage players (lms-material's player manager) -------------------------------------------
+
+    private var pageJob: Job? = null
+
+    override fun openManagePlayers() {
+        _state.update { it.copy(screen = Screen.ManagePlayers, pageReturn = returnScreen(it), managedPlayers = null) }
+        pageJob?.cancel()
+        pageJob = viewModelScope.launch {
+            // Kept up to date while shown, as lms-material's dialog follows the server.
+            while (state.value.screen == Screen.ManagePlayers) {
+                refreshManagedPlayers()
+                delay(2_000)
+            }
+        }
+    }
+
+    override fun closePage() {
+        pageJob?.cancel()
+        _state.update { it.copy(screen = it.pageReturn, managedPlayers = null, information = null) }
+    }
+
+    /** Where a page opened from the drawer goes back to: the player view it was opened over. */
+    private fun returnScreen(s: UiState): Screen =
+        if (s.screen in PLAYER_SCREENS) s.screen else if (s.screen == Screen.ManagePlayers || s.screen == Screen.Information) s.pageReturn else Screen.NowPlaying
+
+    private suspend fun refreshManagedPlayers() {
+        val lms = client ?: return
+        try {
+            val status = lms.serverStatus()
+            val rows = lms.managedPlayers(status.players)
+            _state.update { it.copy(status = status, managedPlayers = rows.takeIf { _ -> it.screen == Screen.ManagePlayers }) }
+        } catch (e: IOException) {
+            AppLog.w(TAG, "Manage players refresh failed", e)
+            if (state.value.managedPlayers == null) _state.update { it.copy(managedPlayers = emptyList()) }
+        }
+    }
+
+    /** A player command from Manage players, then the list again. */
+    private fun managed(block: suspend LmsClient.() -> Unit) {
+        val lms = client ?: return
+        viewModelScope.launch {
+            try {
+                lms.block()
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Manage players command failed", e)
+                _state.update { it.copy(error = "Could not do that: ${e.message}") }
+            }
+            refreshManagedPlayers()
+            state.value.selectedPlayerId?.let { runCatching { fetchStatus(it) } }
+        }
+    }
+
+    private fun updateManaged(id: String, change: (PlayerStatus) -> PlayerStatus) = _state.update { s ->
+        s.copy(managedPlayers = s.managedPlayers?.map { row -> row.status?.takeIf { row.id == id }?.let { row.copy(status = change(it)) } ?: row })
+    }
+
+    /** Tapping a player's name makes it the current one, as lms-material's setActive. */
+    override fun managedSelect(playerId: String) {
+        pageJob?.cancel()
+        _state.update { it.copy(screen = it.pageReturn, managedPlayers = null) }
+        openPlayer(playerId)
+    }
+
+    override fun managedPlayPause(row: ManagedPlayer) {
+        val mode = row.status?.mode ?: return
+        updateManaged(row.id) { it.copy(mode = if (mode == PlayMode.Play) PlayMode.Pause else PlayMode.Play) }
+        managed { playPause(row.id, mode) }
+    }
+
+    override fun managedSkip(row: ManagedPlayer, forward: Boolean) = managed { if (forward) next(row.id) else previous(row.id) }
+
+    override fun managedVolume(row: ManagedPlayer, volume: Int) {
+        updateManaged(row.id) { it.copy(volume = volume, isMuted = false) }
+        managed { setVolume(row.id, volume) }
+    }
+
+    override fun managedMute(row: ManagedPlayer) {
+        val muted = row.status?.isMuted ?: return
+        updateManaged(row.id) { it.copy(isMuted = !muted) }
+        managed { setMuted(row.id, !muted) }
+    }
+
+    override fun managedPower(row: ManagedPlayer, on: Boolean) = managed { setPower(row.id, on) }
+
+    override fun managedSleep(row: ManagedPlayer, seconds: Int) = managed { setSleep(row.id, seconds) }
+
+    /** lms-material's Synchronise dialog: the checked players join [row]'s group, the others leave it. */
+    override fun managedSync(row: ManagedPlayer, members: Set<String>) {
+        val current = state.value.managedPlayers.orEmpty().filter { it.id != row.id && it.master == row.master }.map { it.id }.toSet()
+        managed {
+            (members - current).forEach { syncWith(row.id, it) }
+            (current - members).forEach { unsync(it) }
+        }
+    }
+
+    /** The link icon of a synced player: take it out of its group. */
+    override fun managedUnsync(row: ManagedPlayer) = managed { unsync(row.id) }
+
+    override fun managedSettings(row: ManagedPlayer) {
+        pageJob?.cancel()
+        if (row.id != state.value.selectedPlayerId) openPlayer(row.id)
+        openPlayerSettings()
+    }
+
+    /** All players: Clear queue, as lms-material's player manager menu. */
+    override fun clearAllQueues() = managed { toAllPlayers(state.value.status?.players.orEmpty(), "playlist", "clear") }
+
+    // --- Information (lms-material's) ------------------------------------------------------------
+
+    override fun openInformation() {
+        _state.update { it.copy(screen = Screen.Information, pageReturn = returnScreen(it), information = null) }
+        pageJob?.cancel()
+        pageJob = viewModelScope.launch {
+            while (state.value.screen == Screen.Information) {
+                refreshInformation()
+                // lms-material reads the server every 6 s (every third 2 s tick) while it shows.
+                delay(6_000)
+            }
+        }
+    }
+
+    private suspend fun refreshInformation() {
+        val lms = client ?: return
+        try {
+            val info = lms.serverInformation()
+            if (state.value.screen == Screen.Information) _state.update { it.copy(information = info) }
+        } catch (e: IOException) {
+            AppLog.w(TAG, "Information refresh failed", e)
+            if (state.value.information == null) _state.update { it.copy(information = ServerInformation()) }
+        }
+    }
+
+    override fun startRescan(scan: ScanType) {
+        val lms = client ?: return
+        viewModelScope.launch {
+            runCatching { lms.rescan(scan) }.onFailure { AppLog.w(TAG, "Rescan failed", it) }
+            refreshInformation()
+        }
+    }
+
+    override fun installPluginUpdates() {
+        val lms = client ?: return
+        val updates = state.value.information?.pluginUpdates.orEmpty()
+        if (updates.isEmpty()) return
+        viewModelScope.launch {
+            runCatching { lms.updatePlugins(updates) }.onFailure { AppLog.w(TAG, "Plugin update failed", it) }
+            refreshInformation()
+        }
+    }
+
+    override fun restartLms() {
+        val lms = client ?: return
+        viewModelScope.launch {
+            lms.restartServer()
+            _state.update { it.copy(error = "The server is restarting.") }
+        }
+    }
+
+    override fun infoPlayerSettings(playerId: String) {
+        pageJob?.cancel()
+        if (playerId != state.value.selectedPlayerId) openPlayer(playerId)
+        openPlayerSettings()
+    }
+
+    /** lms-material's Manage plugins: the server's plugin settings page, dressed like the others. */
+    override fun openPluginSettings() {
+        val cfg = state.value.endpoint ?: return
+        val url = cfg.baseUrl + "material/plugins/Extensions/settings/basic.html"
+        val fallback = cfg.baseUrl + "Classic/plugins/Extensions/settings/basic.html"
+        pageJob?.cancel()
+        _state.update {
+            it.copy(webSettings = WebSettingsPage(url, fallback, "Manage plugins", it.pageReturn, isPlayer = false), screen = Screen.WebSettings)
         }
     }
 

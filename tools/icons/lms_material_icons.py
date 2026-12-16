@@ -45,6 +45,11 @@ ICONS = {
     "Apps": ("icon", "navigation/apps"),
     "Extension": ("icon", "action/extension"),
     "FolderFavorite": ("svg", "folder-favorite"),
+    # Drawer: Manage players and Information (js/navdrawer.js), Information page buttons (js/information.js)
+    "PlayerManager": ("svg", "player-manager"),
+    "InfoOutline": ("icon", "action/info_outline"),
+    "Update": ("svg", "update"),
+    "Restart": ("svg", "restart"),
     # My Music from the server's browse modes (js/browse-resp.js parseBrowseModes, icon-mapping.js)
     "RoleAuthor": ("svg", "role-author"),
     "RoleLabel": ("svg", "role-label"),

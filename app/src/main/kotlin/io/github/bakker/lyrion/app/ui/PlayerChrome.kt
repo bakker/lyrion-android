@@ -161,6 +161,9 @@ interface PlayerUi {
     fun openInterfaceSettings()
     fun openPlayerSettings()
     fun openServerSettings()
+    /** lms-material's Manage players and Information pages, from the drawer. */
+    fun openManagePlayers() = Unit
+    fun openInformation() = Unit
 
     fun artworkAuthHeader(): String?
     fun coverUrl(item: LibraryItem, size: Int = 150): String?
@@ -620,6 +623,10 @@ private fun PlayerDrawer(state: UiState, ui: PlayerUi, onClose: () -> Unit) {
                         .padding(horizontal = 14.dp, vertical = 4.dp),
                 )
             }
+            // lms-material's drawer has Information at the top right.
+            if (state.status != null) {
+                IconButton(onClick = { onClose(); ui.openInformation() }) { Icon(LmsIcons.InfoOutline, contentDescription = "Information") }
+            }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(PlayerIcons.MoreVert, contentDescription = "More") }
                 AllPlayersMenu(expanded = menu, onDismiss = { menu = false }, ui = ui)
@@ -645,6 +652,10 @@ private fun PlayerDrawer(state: UiState, ui: PlayerUi, onClose: () -> Unit) {
                     onPower = {},
                 )
             }
+        }
+        if (state.status?.players.orEmpty().any { it.isConnected }) {
+            HorizontalDivider()
+            DrawerRow(LmsIcons.PlayerManager, "Manage players") { onClose(); ui.openManagePlayers() }
         }
         HorizontalDivider()
         Text(

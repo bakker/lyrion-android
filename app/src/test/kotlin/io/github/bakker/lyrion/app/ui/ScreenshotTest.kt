@@ -46,6 +46,14 @@ import io.github.bakker.lyrion.core.rpc.QueueAction
 import io.github.bakker.lyrion.core.rpc.QueueItem
 import io.github.bakker.lyrion.core.rpc.QueuePage
 import io.github.bakker.lyrion.core.rpc.SbAction
+import io.github.bakker.lyrion.core.rpc.InfoLine
+import io.github.bakker.lyrion.core.rpc.ManagePlayers
+import io.github.bakker.lyrion.core.rpc.ManagedPlayer
+import io.github.bakker.lyrion.core.rpc.PlayerInfo
+import io.github.bakker.lyrion.core.rpc.PluginInfo
+import io.github.bakker.lyrion.core.rpc.PluginUpdate
+import io.github.bakker.lyrion.core.rpc.ScanType
+import io.github.bakker.lyrion.core.rpc.ServerInformation
 import io.github.bakker.lyrion.core.rpc.SbItem
 import io.github.bakker.lyrion.core.rpc.SbPage
 import io.github.bakker.lyrion.core.rpc.TopMenu
@@ -192,6 +200,51 @@ class ScreenshotTest {
         )
     }
 
+    /** lms-material's Manage players: two synced players, one on its own, one switched off. */
+    @Test fun managePlayers() = shot("manage-players") {
+        val p = { id: String, name: String -> Player(id, name, "squeezelite", "Squeezelite", true, true, false, true, null) }
+        val st = { id: String, name: String, track: Track?, master: String? ->
+            status(track ?: tracks[0], 0).copy(playerId = id, playerName = name, currentTrack = track, syncMaster = master, volume = 35)
+        }
+        LyrionTheme {
+            ManagePlayersScreen(
+                playing.copy(
+                    screen = Screen.ManagePlayers,
+                    managedPlayers = ManagePlayers.order(
+                        listOf(
+                            ManagedPlayer(p("l", "Living room"), st("l", "Living room", tracks[0], "l")),
+                            ManagedPlayer(p("k", "Kitchen"), st("k", "Kitchen", tracks[0], "l")),
+                            ManagedPlayer(p("b", "Bedroom"), st("b", "Bedroom", tracks[1], null)),
+                            ManagedPlayer(p("o", "Office"), st("o", "Office", null, null).copy(isPoweredOn = false)),
+                        ),
+                    ),
+                ),
+                Ui,
+            )
+        }
+    }
+
+    @Test fun information() = shot("information") {
+        LyrionTheme {
+            InformationScreen(
+                playing.copy(
+                    screen = Screen.Information,
+                    information = ServerInformation(
+                        serverName = "M910q",
+                        server = listOf(InfoLine("Version", "9.1.0 - 1765000000"), InfoLine("Hostname", "m910q"), InfoLine("Operating system", "Docker - EN - utf8")),
+                        library = listOf(InfoLine("Total genres", "54"), InfoLine("Total artists", "3120"), InfoLine("Total releases", "4210"), InfoLine("Total tracks", "52012")),
+                        lastScan = 1765800000,
+                        scanTypes = listOf(ScanType("Look for new and changed media files", listOf("rescan"))),
+                        plugins = listOf(PluginInfo("MaterialSkin", "Material Skin", "6.1.0"), PluginInfo("Spotty", "Spotty", "5.0.1")),
+                        pluginUpdates = listOf(PluginUpdate("Spotty", "Spotty", "5.1.0", null, null)),
+                        players = listOf(PlayerInfo("aa:bb:cc:dd:ee:ff", "Living room", "squeezelite", "Squeezelite", "v2.0.0", "192.168.1.20")),
+                    ),
+                ),
+                Ui,
+            )
+        }
+    }
+
     @Test fun trackInfo() = shot("track-info") { TrackInfoContent(playing.copy(screen = Screen.TrackInfo), Ui, greenCover) }
 
     @Test fun downloads() = shot("downloads") {
@@ -336,7 +389,8 @@ class ScreenshotTest {
     }
 
     /** A stand-in for the view model: every action does nothing. */
-    private object Ui : PlayerUi {
+    private object Ui : PlayerUi, PlayerManagerUi, InformationUi {
+        override fun closePage() = Unit
         override fun togglePlay() = Unit
         override fun skipPrevious() = Unit
         override fun skipNext() = Unit
