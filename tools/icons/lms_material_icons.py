@@ -45,6 +45,28 @@ ICONS = {
     "Apps": ("icon", "navigation/apps"),
     "Extension": ("icon", "action/extension"),
     "FolderFavorite": ("svg", "folder-favorite"),
+    # My Music from the server's browse modes (js/browse-resp.js parseBrowseModes, icon-mapping.js)
+    "RoleAuthor": ("svg", "role-author"),
+    "RoleLabel": ("svg", "role-label"),
+    "RoleComposer": ("svg", "role-composer"),
+    "RoleConductor": ("svg", "role-conductor"),
+    "RoleBand": ("svg", "role-band"),
+    "LocalLibrary": ("icon", "maps/local_library"),
+    "UpdatedMusic": ("svg", "updated-music"),
+    "Album": ("icon", "av/album"),
+    "ReleaseEp": ("svg", "release-ep"),
+    "ReleaseSingle": ("svg", "release-single"),
+    "ReleaseLive": ("svg", "release-live"),
+    "ReleaseBoxset": ("svg", "release-boxset"),
+    "ReleaseBestof": ("svg", "release-bestof"),
+    "ReleaseSoundtrack": ("svg", "release-soundtrack"),
+    "Genre": ("svg", "genre"),
+    "DateRange": ("icon", "action/date_range"),
+    "FolderPlaylist": ("svg", "folder-playlist"),
+    "Folder": ("icon", "file/folder"),
+    "Computer": ("icon", "hardware/computer"),
+    "ArrowUpward": ("icon", "navigation/arrow_upward"),
+    "ArrowDownward": ("icon", "navigation/arrow_downward"),
     "Refresh": ("icon", "navigation/refresh"),
     # Bottom navigation, inactive tabs, and the mini player's other-view button (js/constants.js)
     "LibraryMusicOutline": ("svg", "library-music-outline"),
@@ -201,14 +223,16 @@ def load(kind, name, lms):
             text = r.read().decode()
     root = ET.fromstring(text)
     vb = root.attrib.get("viewBox")
+    start = {}
     if vb:
         x, y, w, h = (float(v) for v in vb.replace(",", " ").split())
         if x or y:
-            raise SystemExit(f"{name}: viewBox not at 0,0")
+            # e.g. Google's newer 0 -960 960 960 drawings: move them into the viewport.
+            start["transform"] = (1.0, 1.0, -x, -y)
     else:
         w, h = float(root.attrib.get("width", 24)), float(root.attrib.get("height", 24))
     out = []
-    layers(root, {}, out)
+    layers(root, start, out)
     parts = [k for k in (kotlin_layer(d, s) for d, s in out) if k]
     return w, h, parts
 

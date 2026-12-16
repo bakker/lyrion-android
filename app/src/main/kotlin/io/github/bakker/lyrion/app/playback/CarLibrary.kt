@@ -180,6 +180,9 @@ class CarLibrary(private val authority: String) {
             LibraryKind.Track -> "$TRACK:${item.id}"
             LibraryKind.Work -> "$WORK:${item.id}:${item.composerId.orEmpty()}"
             LibraryKind.Playlist -> "$PLAYLIST:${item.id}"
+            // Not offered in the car.
+            LibraryKind.Genre -> "genre:${item.id}"
+            LibraryKind.Year -> "year:${item.id}"
         }
         val metadata = MediaMetadata.Builder()
             .setTitle(item.title)
@@ -195,6 +198,8 @@ class CarLibrary(private val authority: String) {
                     LibraryKind.Track -> MediaMetadata.MEDIA_TYPE_MUSIC
                     LibraryKind.Work -> MediaMetadata.MEDIA_TYPE_FOLDER_MIXED
                     LibraryKind.Playlist -> MediaMetadata.MEDIA_TYPE_PLAYLIST
+                    LibraryKind.Genre -> MediaMetadata.MEDIA_TYPE_GENRE
+                    LibraryKind.Year -> MediaMetadata.MEDIA_TYPE_YEAR
                 },
             )
         item.artworkId?.let { metadata.setArtworkUri(ArtworkProvider.uri(authority, it)) }

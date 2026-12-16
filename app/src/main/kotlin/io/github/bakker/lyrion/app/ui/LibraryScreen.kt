@@ -73,6 +73,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.bakker.lyrion.core.rpc.BrowseCategory
+import io.github.bakker.lyrion.core.rpc.BrowseMode
 import io.github.bakker.lyrion.core.rpc.LibraryItem
 import io.github.bakker.lyrion.core.rpc.LibraryKind
 import io.github.bakker.lyrion.core.rpc.QueueAction
@@ -90,7 +91,8 @@ fun LibraryContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
     val view = state.libraryStack.lastOrNull() ?: LibraryView.Home
     val title = when (view) {
         LibraryView.Home -> "Home"
-        LibraryView.MyMusic -> "My Music"
+        is LibraryView.MyMusic -> view.filterTitle ?: "My Music"
+        is LibraryView.Query -> view.title
         is LibraryView.Category -> view.category.title
         is LibraryView.Albums -> view.artistName ?: "Albums"
         is LibraryView.WorkAlbums -> view.work.title
@@ -119,7 +121,8 @@ fun LibraryContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (view) {
                 LibraryView.Home -> LibraryHome(state, ui)
-                LibraryView.MyMusic -> MyMusic(ui)
+                is LibraryView.MyMusic -> MyMusic(state, ui, view)
+                is LibraryView.Query -> if (view.query.command == "albums") AlbumGrid(state, ui) else ItemList(state, ui, view)
                 is LibraryView.Search -> SearchResultsList(state, ui)
                 is LibraryView.Category -> if (view.category.showsAlbums) AlbumGrid(state, ui) else ItemList(state, ui, view)
                 is LibraryView.Albums, is LibraryView.WorkAlbums -> AlbumGrid(state, ui, view)
@@ -128,7 +131,7 @@ fun LibraryContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
                 LibraryView.Extras -> ExtrasList(state, ui)
                 else -> ItemList(state, ui, view)
             }
-            if ((view == LibraryView.Home || view == LibraryView.MyMusic) && home == LibraryView.Home) {
+            if ((view == LibraryView.Home || view == LibraryView.MyMusic()) && home == LibraryView.Home) {
                 FloatingActionButton(
                     onClick = { searching = true },
                     containerColor = LocalChrome.current.accent,
@@ -196,7 +199,7 @@ private fun LibraryHome(state: UiState, ui: PlayerUi) {
         // lms-material's top level (My Music, Radio, Favorites, Apps, Extras) with Bart's pinned
         // Random Releases and New Music, then what is on the phone.
         val tiles = buildList<Triple<ImageVector, String, () -> Unit>> {
-            add(Triple(PlayerIcons.LibraryMusic, "My Music") { ui.libraryOpen(LibraryView.MyMusic) })
+            add(Triple(PlayerIcons.LibraryMusic, "My Music") { ui.libraryOpen(LibraryView.MyMusic()) })
             add(Triple(LmsIcons.DiceRelease, "Random Releases") { ui.libraryOpen(LibraryView.Category(BrowseCategory.RandomReleases)) })
             add(Triple(PlayerIcons.NewReleases, "New Music") { ui.libraryOpen(LibraryView.Category(BrowseCategory.NewMusic)) })
             TopMenu.entries.forEach { top ->
@@ -289,10 +292,117 @@ private fun ExploreTile(icon: ImageVector, label: String, modifier: Modifier, on
 
 /**
  * The library by artist, by release and the rest, as on lms-material's My Music page: a header
- * per group with its icon, then the categories as plain icon tiles, all with lms-material's icons.
+ * per group with its icon, then the entries as plain icon tiles, all with lms-material's icons.
+ * The entries are the server's own list (its browse modes), as lms-material builds them; inside a
+ * genre or year every entry is narrowed to it. Without the Material Skin plugin on the server,
+ * LyrAMP's own list stands in.
  */
 @Composable
-private fun MyMusic(ui: PlayerUi) {
+private fun MyMusic(state: UiState, ui: PlayerUi, view: LibraryView.MyMusic) {
+    val modes = state.browseModes
+    if (modes == null) {
+        Text("Loading…", Modifier.padding(16.dp))
+        return
+    }
+    if (modes.isEmpty() && view.filter == null) return StandardMyMusic(ui)
+    val filter = view.filter
+    val shown = if (filter == null) modes else modes.filter { it.fitsFilter(filter) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        BrowseMode.Section.entries.forEach { section ->
+            val entries = shown.filter { it.section == section }
+            if (entries.isEmpty()) return@forEach
+            HomeSection(section.icon, section.title)
+            TileRows(entries) { mode ->
+                ExploreTile(mode.icon, mode.title, Modifier.weight(1f)) { ui.libraryOpen(mode.view(filter)) }
+            }
+        }
+        Spacer(Modifier.height(88.dp))
+    }
+}
+
+/** What opening a My Music entry shows: a list of its own, or LMS's generic menu (Music folder, plugins). */
+private fun BrowseMode.view(filter: String?): LibraryView {
+    if (filter == null && isRandomReleases) return LibraryView.Category(BrowseCategory.RandomReleases)
+    val extra = listOfNotNull(filter)
+    val q = query ?: return LibraryView.Menu(title, menuCommand.copy(params = menuCommand.params + extra))
+    return LibraryView.Query(title, q.with(extra))
+}
+
+private val BrowseMode.Section.title: String
+    get() = when (this) {
+        BrowseMode.Section.Artists -> "By Artist"
+        BrowseMode.Section.Releases -> "By Release"
+        BrowseMode.Section.Other -> "Other"
+    }
+
+private val BrowseMode.Section.icon: ImageVector
+    get() = when (this) {
+        BrowseMode.Section.Artists -> LmsIcons.Artist
+        BrowseMode.Section.Releases -> LmsIcons.Release
+        BrowseMode.Section.Other -> PlayerIcons.MusicNote
+    }
+
+/** lms-material's icon for a browse mode (js/browse-resp.js parseBrowseModes, utils.js mapArtistIcon). */
+private val BrowseMode.icon: ImageVector
+    get() {
+        val q = query
+        return when {
+            isRandomReleases -> LmsIcons.DiceRelease
+            id.startsWith("myMusicArtistsAudiobooks") -> LmsIcons.RoleAuthor
+            id.startsWith("myMusicLabels") -> LmsIcons.RoleLabel
+            q?.command == "artists" -> when (params["role_id"]?.lowercase()) {
+                null -> when (params["sort"]) {
+                    "popular" -> LmsIcons.ArtistPopular
+                    "new" -> LmsIcons.ArtistNew
+                    "recentlyplayed" -> LmsIcons.ArtistRecent
+                    else -> LmsIcons.Artist
+                }
+                "albumartist", "5" -> LmsIcons.AlbumArtist
+                "composer", "2" -> LmsIcons.RoleComposer
+                "conductor", "3" -> LmsIcons.RoleConductor
+                "band", "4" -> LmsIcons.RoleBand
+                else -> LmsIcons.Artist
+            }
+            id.startsWith("myMusicAlbumsVariousArtists") -> LmsIcons.AlbumMulti
+            id.startsWith("myMusicAlbumsAudiobooks") -> LmsIcons.LocalLibrary
+            id == "myMusicNewMusic" -> PlayerIcons.NewReleases
+            id == "myMusicRecentlyChangeAlbums" -> LmsIcons.UpdatedMusic
+            id == "myMusicAlbums" -> LmsIcons.Release
+            q?.command == "albums" -> when (params["sort"]) {
+                "popular" -> LmsIcons.PopularAlbum
+                "new" -> PlayerIcons.NewReleases
+                else -> releaseIcon(params["release_type"])
+            }
+            q?.command == "works" -> LmsIcons.ClassicalWork
+            id.startsWith("myMusicGenres") || q?.command == "genres" -> LmsIcons.Genre
+            id.startsWith("myMusicYears") || q?.command == "years" -> LmsIcons.DateRange
+            id == "myMusicPlaylistFolder" -> LmsIcons.FolderPlaylist
+            q?.command == "playlists" -> LmsIcons.List
+            id.startsWith("myMusicMusicFolder") -> LmsIcons.Folder
+            id.startsWith("myMusicFileSystem") -> LmsIcons.Computer
+            id.startsWith("myMusicTopTracks") -> LmsIcons.ArrowUpward
+            id.startsWith("myMusicFlopTracks") -> LmsIcons.ArrowDownward
+            else -> PlayerIcons.MusicNote
+        }
+    }
+
+/** lms-material's releaseTypeIcon (js/icon-mapping.js), for the release types it has an image for. */
+private fun releaseIcon(type: String?): ImageVector = when (type?.uppercase()) {
+    null -> LmsIcons.Release
+    "ALBUM" -> LmsIcons.Album
+    "COMPILATION" -> LmsIcons.AlbumMulti
+    "EP" -> LmsIcons.ReleaseEp
+    "SINGLE" -> LmsIcons.ReleaseSingle
+    "LIVE" -> LmsIcons.ReleaseLive
+    "BOXSET" -> LmsIcons.ReleaseBoxset
+    "BESTOF" -> LmsIcons.ReleaseBestof
+    "SOUNDTRACK" -> LmsIcons.ReleaseSoundtrack
+    else -> LmsIcons.Release
+}
+
+/** LyrAMP's own My Music, for servers without the Material Skin plugin. */
+@Composable
+private fun StandardMyMusic(ui: PlayerUi) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         BrowseCategory.Section.entries.forEach { section ->
             HomeSection(section.icon, section.title)
@@ -482,7 +592,7 @@ private fun LibraryRow(item: LibraryItem, ui: PlayerUi) {
     } else {
         null
     }
-    val leading: (@Composable () -> Unit)? = if (item.kind == LibraryKind.Artist) {
+    val leading: (@Composable () -> Unit)? = if (item.kind == LibraryKind.Artist || item.kind == LibraryKind.Genre || item.kind == LibraryKind.Year) {
         null
     } else {
         {
