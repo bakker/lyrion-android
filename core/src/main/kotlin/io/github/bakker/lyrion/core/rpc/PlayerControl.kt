@@ -116,6 +116,7 @@ object PlayerControl {
             syncMaster = r.str("sync_master"),
             syncSlaves = r.str("sync_slaves")?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty(),
             playlistTimestamp = r.num("playlist_timestamp"),
+            randomPlay = r.num("randomplay")?.let { it.toInt() == 1 },
         )
     }
 

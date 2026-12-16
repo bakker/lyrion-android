@@ -163,7 +163,13 @@ class SettingsStore(context: Context) {
     fun setLastDstmProvider(playerId: String, provider: String) =
         prefs.edit { putString(KEY_DSTM_PREFIX + playerId, provider) }
 
+    /** The Random Mix dialog's "All options", kept between openings as lms-material does. */
+    var randomMixAllOptions: Boolean
+        get() = prefs.getBoolean(KEY_RANDOM_MIX_ALL, false)
+        set(value) = prefs.edit { putBoolean(KEY_RANDOM_MIX_ALL, value) }
+
     private companion object {
+        const val KEY_RANDOM_MIX_ALL = "random_mix_all_options"
         const val KEY_HOST = "server_host"
         const val KEY_WIFI_QUALITY = "wifi_quality"
         const val KEY_REPLAY_GAIN = "replay_gain_mode"

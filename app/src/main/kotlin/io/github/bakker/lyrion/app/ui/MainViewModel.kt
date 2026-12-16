@@ -65,6 +65,17 @@ import io.github.bakker.lyrion.core.rpc.TopMenu
 import io.github.bakker.lyrion.core.rpc.addFavorite
 import io.github.bakker.lyrion.core.rpc.deleteFavorite
 import io.github.bakker.lyrion.core.rpc.extras
+import io.github.bakker.lyrion.core.rpc.MixType
+import io.github.bakker.lyrion.core.rpc.RandomMixSettings
+import io.github.bakker.lyrion.core.rpc.SavedMix
+import io.github.bakker.lyrion.core.rpc.deleteMix
+import io.github.bakker.lyrion.core.rpc.playSavedMix
+import io.github.bakker.lyrion.core.rpc.randomMixSetup
+import io.github.bakker.lyrion.core.rpc.saveMix
+import io.github.bakker.lyrion.core.rpc.savedMixSetup
+import io.github.bakker.lyrion.core.rpc.savedMixes
+import io.github.bakker.lyrion.core.rpc.startRandomMix
+import io.github.bakker.lyrion.core.rpc.stopRandomMix
 import io.github.bakker.lyrion.core.rpc.slimBrowse
 import io.github.bakker.lyrion.core.rpc.slimRun
 import io.github.bakker.lyrion.core.rpc.WebSettings
@@ -177,6 +188,8 @@ sealed interface LibraryView {
     data class Menu(val title: String, val command: SbCommand, val top: TopMenu? = null) : LibraryView
     /** lms-material's Extras: plugin pages, opened in the app. */
     data object Extras : LibraryView
+    /** My Music > Random Mix: the mixes saved on the server, as lms-material lists them. */
+    data object RandomMixes : LibraryView
 }
 
 data class UiState(
@@ -227,6 +240,10 @@ data class UiState(
     val pageReturn: Screen = Screen.NowPlaying,
     /** lms-material's Extras; null while loading. */
     val extras: List<ExtraPage>? = null,
+    /** Saved Random Mixes; null while loading. */
+    val savedMixes: List<SavedMix>? = null,
+    /** The Random Mix dialog, while open. */
+    val randomMix: RandomMixEdit? = null,
     val searchResults: SearchResults? = null,
     /** Short confirmation such as "Added to queue", cleared on the next action. */
     val libraryMessage: String? = null,
@@ -305,6 +322,8 @@ enum class RepeatState(val label: String) {
     Track("Repeat: track"),
     Queue("Repeat: queue"),
     DontStopTheMusic("Don't Stop The Music"),
+    /** A Random Mix runs: lms-material shows its dice here, and a tap opens the mix's dialog. */
+    RandomMix("Random mix"),
 }
 
 /**
@@ -1076,6 +1095,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
     /** No shuffle → shuffle by track → shuffle by release → no shuffle. */
     override fun cycleShuffle() {
         if (offline { it.cycleShuffle() }) return
+        // As lms-material: a Random Mix decides the order, so Shuffle does nothing meanwhile.
+        if (state.value.playerStatus?.randomPlay == true) return
         val current = state.value.playerStatus?.shuffle ?: return
         val next = when (current) {
             ShuffleMode.Off -> ShuffleMode.Tracks
@@ -1096,6 +1117,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         }
         val provider = s.dstm?.second
         return when {
+            s.playerStatus?.randomPlay == true -> RepeatState.RandomMix
             provider != null && provider != "0" && provider.isNotEmpty() -> RepeatState.DontStopTheMusic
             s.playerStatus?.repeat == RepeatMode.Queue -> RepeatState.Queue
             s.playerStatus?.repeat == RepeatMode.Track -> RepeatState.Track
@@ -1122,6 +1144,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
             } else {
                 command { setRepeat(it, RepeatMode.Off) }
             }
+            RepeatState.RandomMix -> openRandomMix(null, control = true)
             RepeatState.DontStopTheMusic -> {
                 dstm?.second?.let { app.settings.setLastDstmProvider(id, it) }
                 command {
@@ -1149,6 +1172,82 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
             } catch (e: IOException) {
                 AppLog.w(TAG, "Player command failed", e)
                 _state.update { it.copy(error = "Command failed: ${e.message}") }
+            }
+        }
+    }
+
+    // --- Random Mix (lms-material's randommix-dialog.js) ----------------------------------------
+
+    override fun openRandomMix(name: String?, control: Boolean) {
+        val lms = client ?: return
+        val id = state.value.selectedPlayerId ?: return
+        viewModelScope.launch {
+            try {
+                val setup = if (control) lms.randomMixSetup(id) else lms.savedMixSetup(name)
+                val types = MixType.offered(state.value.status?.version)
+                _state.update { it.copy(randomMix = RandomMixEdit(setup, control, types, app.settings.randomMixAllOptions)) }
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Random mix request failed", e)
+                _state.update { it.copy(error = "Could not open Random Mix: ${e.message}") }
+            }
+        }
+    }
+
+    override fun dismissRandomMix() = _state.update { it.copy(randomMix = null) }
+
+    override fun randomMixAllOptions(on: Boolean) {
+        app.settings.randomMixAllOptions = on
+        _state.update { it.copy(randomMix = it.randomMix?.copy(allOptions = on)) }
+    }
+
+    override fun startRandomMix(settings: RandomMixSettings) {
+        val genres = state.value.randomMix?.setup?.genres ?: return
+        dismissRandomMix()
+        command { id -> this.startRandomMix(id, settings, genres) }
+    }
+
+    override fun stopRandomMix() {
+        dismissRandomMix()
+        command { id -> this.stopRandomMix(id) }
+    }
+
+    /**
+     * As lms-material: with a name, saves the mix on the server (renamed: the old one goes); with
+     * none, only sets the player's mix up, without starting it.
+     */
+    override fun saveRandomMix(name: String, settings: RandomMixSettings) {
+        val edit = state.value.randomMix ?: return
+        val lms = client ?: return
+        val genres = edit.setup.genres
+        if (name.isEmpty()) {
+            if (!edit.setup.name.isNullOrEmpty()) return
+            dismissRandomMix()
+            command { id -> this.startRandomMix(id, settings, genres, start = false) }
+            return
+        }
+        dismissRandomMix()
+        viewModelScope.launch {
+            try {
+                lms.saveMix(name, settings, genres, edit.setup.name)
+                if (isShowing(LibraryView.RandomMixes)) _state.update { it.copy(savedMixes = lms.savedMixes()) }
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Saving random mix failed", e)
+                _state.update { it.copy(libraryMessage = "Could not save: ${e.message}") }
+            }
+        }
+    }
+
+    override fun playSavedMix(name: String) = command { id -> this.playSavedMix(id, name) }
+
+    override fun deleteSavedMix(name: String) {
+        val lms = client ?: return
+        viewModelScope.launch {
+            try {
+                lms.deleteMix(name)
+                _state.update { it.copy(savedMixes = lms.savedMixes()) }
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Deleting random mix failed", e)
+                _state.update { it.copy(libraryMessage = "Failed to delete mix! ${e.message}") }
             }
         }
     }
@@ -1595,6 +1694,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
             }
             if (view is LibraryView.Menu) {
                 loadMenu(lms, view)
+                return@launch
+            }
+            if (view == LibraryView.RandomMixes) {
+                try {
+                    val mixes = lms.savedMixes()
+                    if (isShowing(view)) _state.update { it.copy(savedMixes = mixes) }
+                } catch (e: IOException) {
+                    AppLog.w(TAG, "Random mixes request failed", e)
+                    _state.update { it.copy(savedMixes = emptyList(), libraryMessage = "Could not load: ${e.message}") }
+                }
                 return@launch
             }
             if (view == LibraryView.Extras) {

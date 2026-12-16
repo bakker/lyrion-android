@@ -143,6 +143,8 @@ class ScreenshotTest {
             playing.copy(
                 screen = Screen.Library,
                 libraryStack = listOf(LibraryView.Home, LibraryView.MyMusic()),
+                // The Random Mix plugin is on: lms-material's Random Mix tile shows under Other.
+                playerStatus = playing.playerStatus?.copy(randomPlay = false),
                 browseModes = listOf(
                     mode("myMusicArtistsAlbumArtists", "Album Artists", 9.0, mapOf("mode" to "artists", "role_id" to "ALBUMARTIST")),
                     mode("myMusicArtistsAllArtists", "All Artists", 11.0, mapOf("mode" to "artists")),
@@ -160,6 +162,56 @@ class ScreenshotTest {
             Ui,
             greenCover,
         )
+    }
+
+    /** My Music > Random Mix: the mixes saved on the server. */
+    @Test fun randomMixes() = shot("random-mixes") {
+        LibraryContent(
+            playing.copy(
+                screen = Screen.Library,
+                libraryStack = listOf(LibraryView.Home, LibraryView.MyMusic(), LibraryView.RandomMixes),
+                savedMixes = listOf(
+                    io.github.bakker.lyrion.core.rpc.SavedMix("Eighties", io.github.bakker.lyrion.core.rpc.MixType.Years),
+                    io.github.bakker.lyrion.core.rpc.SavedMix("Jazz releases", io.github.bakker.lyrion.core.rpc.MixType.Releases),
+                    io.github.bakker.lyrion.core.rpc.SavedMix("Train", io.github.bakker.lyrion.core.rpc.MixType.Tracks),
+                ),
+            ),
+            Ui,
+            greenCover,
+        )
+    }
+
+    /** The Random Mix dialog's body with All options, as the Repeat button opens it during a mix. */
+    @Test fun randomMix() = shot("random-mix") {
+        val setup = io.github.bakker.lyrion.core.rpc.RandomMixSetup(
+            settings = io.github.bakker.lyrion.core.rpc.RandomMixSettings(
+                type = io.github.bakker.lyrion.core.rpc.MixType.Releases,
+                genres = setOf("Blues", "Jazz", "Rock", "Pop", "Soul", "Funk", "Reggae"),
+            ),
+            genres = listOf("Blues", "Classical", "Funk", "Jazz", "Pop", "Reggae", "Rock", "Soul"),
+            libraries = listOf(
+                io.github.bakker.lyrion.core.rpc.MixLibrary("", "None"),
+                io.github.bakker.lyrion.core.rpc.MixLibrary("-1", "All tracks"),
+                io.github.bakker.lyrion.core.rpc.MixLibrary("abc123", "Lossless"),
+            ),
+            active = io.github.bakker.lyrion.core.rpc.MixType.Releases,
+        )
+        val edit = RandomMixEdit(setup, control = true, types = io.github.bakker.lyrion.core.rpc.MixType.entries, allOptions = true)
+        androidx.compose.foundation.layout.Box {
+            QueueContent(playing.copy(screen = Screen.Queue), Ui, greenCover)
+            androidx.compose.material3.Surface(
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+                color = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.Center).padding(24.dp),
+            ) {
+                androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.padding(24.dp)) {
+                    val form = androidx.compose.runtime.remember { RandomMixForm(setup) }
+                    RandomMixFields(edit, form)
+                    androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.height(16.dp))
+                    RandomMixButtons(edit, form, Ui)
+                }
+            }
+        }
     }
 
     /** LyrAMP's own My Music, for servers without the Material Skin plugin. */

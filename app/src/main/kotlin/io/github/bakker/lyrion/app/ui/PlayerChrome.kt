@@ -72,6 +72,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -117,6 +118,7 @@ import io.github.bakker.lyrion.core.art.CoverColours
 import io.github.bakker.lyrion.core.model.PlayMode
 import io.github.bakker.lyrion.core.model.Player
 import io.github.bakker.lyrion.core.model.Track
+import io.github.bakker.lyrion.core.rpc.RandomMixSettings
 import io.github.bakker.lyrion.core.rpc.LibraryItem
 import io.github.bakker.lyrion.core.rpc.QueueAction
 import java.util.Date
@@ -199,6 +201,19 @@ interface PlayerUi {
 
     /** Try the server again, from the offline player's "not reachable" bar. */
     fun retryServer() = Unit
+
+    /**
+     * lms-material's Random Mix dialog: [control] for the player's own mix (Start and Stop, as the
+     * Repeat button opens it while a mix runs); otherwise a saved mix by [name], or a new one.
+     */
+    fun openRandomMix(name: String?, control: Boolean) = Unit
+    fun dismissRandomMix() = Unit
+    fun randomMixAllOptions(on: Boolean) = Unit
+    fun startRandomMix(settings: RandomMixSettings) = Unit
+    fun stopRandomMix() = Unit
+    fun saveRandomMix(name: String, settings: RandomMixSettings) = Unit
+    fun playSavedMix(name: String) = Unit
+    fun deleteSavedMix(name: String) = Unit
 }
 
 /** The playing track's cover and the colours taken from it. */
@@ -331,6 +346,8 @@ fun PlayerShell(
                 }
             }
         }
+        // lms-material's Random Mix dialog, over whichever page opened it (Now Playing, Queue, Browse).
+        state.randomMix?.let { edit -> key(edit.setup, edit.control) { RandomMixDialog(edit, ui) } }
     }
 }
 

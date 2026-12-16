@@ -104,6 +104,7 @@ fun LibraryContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
         is LibraryView.Downloaded -> view.item.title
         is LibraryView.Menu -> view.title
         LibraryView.Extras -> "Extras"
+        LibraryView.RandomMixes -> "Random Mix"
     }
     val home = state.libraryStack.firstOrNull() ?: LibraryView.Home
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -117,6 +118,9 @@ fun LibraryContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
             if (view == LibraryView.Category(BrowseCategory.RandomReleases) || view is LibraryView.Menu) {
                 IconButton(onClick = ui::libraryRefresh) { Icon(LmsIcons.Refresh, contentDescription = "Reload") }
             }
+            if (view == LibraryView.RandomMixes) {
+                IconButton(onClick = { ui.openRandomMix(null, control = false) }) { Icon(LmsIcons.DicePlus, contentDescription = "Random mix") }
+            }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (view) {
@@ -129,6 +133,7 @@ fun LibraryContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
                 LibraryView.Downloads -> DownloadsList(state, ui)
                 is LibraryView.Menu -> SlimBrowseList(state, ui, view)
                 LibraryView.Extras -> ExtrasList(state, ui)
+                LibraryView.RandomMixes -> RandomMixList(state, ui)
                 else -> ItemList(state, ui, view)
             }
             if ((view == LibraryView.Home || view == LibraryView.MyMusic()) && home == LibraryView.Home) {
@@ -307,18 +312,30 @@ private fun MyMusic(state: UiState, ui: PlayerUi, view: LibraryView.MyMusic) {
     if (modes.isEmpty() && view.filter == null) return StandardMyMusic(ui)
     val filter = view.filter
     val shown = if (filter == null) modes else modes.filter { it.fitsFilter(filter) }
+    // lms-material adds Random Mix to Other when LMS's Random Mix plugin is on (at its menu weight, 60).
+    val randomMix = state.playerStatus?.randomPlay != null && filter == null
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         BrowseMode.Section.entries.forEach { section ->
-            val entries = shown.filter { it.section == section }
+            val entries = shown.filter { it.section == section }.map { mode ->
+                MusicTile(mode.weight, mode.icon, mode.title) { ui.libraryOpen(mode.view(filter)) }
+            }.toMutableList()
+            if (section == BrowseMode.Section.Other && randomMix) {
+                entries += MusicTile(RANDOM_MIX_WEIGHT, LmsIcons.DiceMultiple, "Random Mix") { ui.libraryOpen(LibraryView.RandomMixes) }
+            }
             if (entries.isEmpty()) return@forEach
             HomeSection(section.icon, section.title)
-            TileRows(entries) { mode ->
-                ExploreTile(mode.icon, mode.title, Modifier.weight(1f)) { ui.libraryOpen(mode.view(filter)) }
+            TileRows(entries.sortedWith(compareBy({ it.weight }, { it.title.lowercase() }))) { tile ->
+                ExploreTile(tile.icon, tile.title, Modifier.weight(1f), tile.open)
             }
         }
         Spacer(Modifier.height(88.dp))
     }
 }
+
+private class MusicTile(val weight: Double, val icon: ImageVector, val title: String, val open: () -> Unit)
+
+/** The Random Mix plugin's menu weight (Slim/Plugin/RandomPlay/Plugin.pm MENU_WEIGHT). */
+private const val RANDOM_MIX_WEIGHT = 60.0
 
 /** What opening a My Music entry shows: a list of its own, or LMS's generic menu (Music folder, plugins). */
 private fun BrowseMode.view(filter: String?): LibraryView {
