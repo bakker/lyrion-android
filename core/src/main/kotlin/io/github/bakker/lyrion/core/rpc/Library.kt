@@ -82,8 +82,10 @@ data class SearchResults(
     val artists: List<LibraryItem>,
     val albums: List<LibraryItem>,
     val tracks: List<LibraryItem>,
+    /** Works, from Advanced search (LMS 9). */
+    val works: List<LibraryItem> = emptyList(),
 ) {
-    val isEmpty get() = artists.isEmpty() && albums.isEmpty() && tracks.isEmpty()
+    val isEmpty get() = artists.isEmpty() && albums.isEmpty() && tracks.isEmpty() && works.isEmpty()
 }
 
 /** The entries of the "My Music" screen, each one LMS query. Needs LMS 9.1+ for the statistics sorts. */

@@ -65,6 +65,9 @@ import io.github.bakker.lyrion.core.rpc.TopMenu
 import io.github.bakker.lyrion.core.rpc.addFavorite
 import io.github.bakker.lyrion.core.rpc.deleteFavorite
 import io.github.bakker.lyrion.core.rpc.extras
+import io.github.bakker.lyrion.core.rpc.AdvancedSearch
+import io.github.bakker.lyrion.core.rpc.advancedSearch
+import io.github.bakker.lyrion.core.rpc.advancedSearchOptions
 import io.github.bakker.lyrion.core.rpc.addToPlaylist
 import io.github.bakker.lyrion.core.rpc.playlistNames
 import io.github.bakker.lyrion.core.rpc.queueEntryUrl
@@ -194,6 +197,8 @@ sealed interface LibraryView {
     data object Extras : LibraryView
     /** My Music > Random Mix: the mixes saved on the server, as lms-material lists them. */
     data object RandomMixes : LibraryView
+    /** lms-material's "Advanced search results". */
+    data class AdvancedSearchResults(val query: AdvancedSearch.Query) : LibraryView
 }
 
 data class UiState(
@@ -250,6 +255,8 @@ data class UiState(
     val randomMix: RandomMixEdit? = null,
     /** The Add to playlist dialog, while open. */
     val addToPlaylist: AddToPlaylistInfo? = null,
+    /** The Advanced search dialog, while open. */
+    val advancedSearch: AdvancedSearchEdit? = null,
     val searchResults: SearchResults? = null,
     /** Short confirmation such as "Added to queue", cleared on the next action. */
     val libraryMessage: String? = null,
@@ -1420,6 +1427,71 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         _state.update { it.copy(saveQueue = null) }
     }
 
+    // --- Advanced search (lms-material's advancedsearch-dialog.js) ----------------------------
+
+    /** What the dialog held last time; lms-material starts afresh from the search field. */
+    private var lastAdvancedQuery = AdvancedSearch.Query()
+    private var advancedSearchJob: Job? = null
+
+    override fun openAdvancedSearch(reset: Boolean) {
+        val lms = client ?: return
+        if (reset) lastAdvancedQuery = AdvancedSearch.Query()
+        val sections = app.settings.advancedSearchSections.mapNotNull { n -> AdvancedSearch.Section.entries.firstOrNull { it.name == n } }.toSet()
+        val lms9 = (state.value.status?.version?.substringBefore('.')?.toIntOrNull() ?: 9) >= 9
+        _state.update { it.copy(advancedSearch = AdvancedSearchEdit(lastAdvancedQuery, AdvancedSearch.Options(), sections, lms9)) }
+        viewModelScope.launch {
+            val options = try {
+                lms.advancedSearchOptions()
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Advanced search options failed", e)
+                return@launch
+            }
+            _state.update { s -> s.copy(advancedSearch = s.advancedSearch?.copy(options = options)) }
+        }
+    }
+
+    override fun dismissAdvancedSearch() {
+        advancedSearchJob?.cancel()
+        _state.update { it.copy(advancedSearch = null) }
+    }
+
+    override fun advancedSearchSection(section: AdvancedSearch.Section, on: Boolean) {
+        val edit = state.value.advancedSearch ?: return
+        val sections = if (on) edit.sections + section else edit.sections - section
+        app.settings.advancedSearchSections = sections.map { it.name }.toSet()
+        _state.update { it.copy(advancedSearch = edit.copy(sections = sections)) }
+    }
+
+    /** As lms-material: the dialog stays open, saying "Searching...", until the results are in. */
+    override fun runAdvancedSearch(query: AdvancedSearch.Query) {
+        val lms = client ?: return
+        lastAdvancedQuery = query
+        _state.update { it.copy(advancedSearch = it.advancedSearch?.copy(query = query, searching = true)) }
+        advancedSearchJob = viewModelScope.launch {
+            val results = try {
+                lms.advancedSearch(query)
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Advanced search failed", e)
+                _state.update { it.copy(advancedSearch = it.advancedSearch?.copy(searching = false), error = "Could not search: ${e.message}") }
+                return@launch
+            }
+            val view = LibraryView.AdvancedSearchResults(query)
+            _state.update {
+                // A new search from the results page replaces those results rather than stacking up.
+                val stack = it.libraryStack.filterNot { v -> v is LibraryView.AdvancedSearchResults }
+                it.copy(
+                    advancedSearch = null,
+                    screen = Screen.Library,
+                    libraryStack = stack + view,
+                    libraryItems = null,
+                    browsePage = null,
+                    searchResults = results,
+                    libraryMessage = null,
+                )
+            }
+        }
+    }
+
     // --- Add to playlist (lms-material's addtoplaylist-dialog.js) ------------------------------
 
     /** The playlist last added to, which the dialog opens on next time (as lms-material). */
@@ -1741,6 +1813,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         viewModelScope.launch {
             if (state.value.groupDiscs == null) launch {
                 runCatching { lms.groupDiscs() }.onSuccess { v -> _state.update { it.copy(groupDiscs = v) } }
+            }
+            if (view is LibraryView.AdvancedSearchResults) {
+                try {
+                    val results = lms.advancedSearch(view.query)
+                    if (isShowing(view)) _state.update { it.copy(searchResults = results) }
+                } catch (e: IOException) {
+                    AppLog.w(TAG, "Advanced search failed", e)
+                    _state.update { it.copy(searchResults = SearchResults(emptyList(), emptyList(), emptyList()), libraryMessage = "Could not search: ${e.message}") }
+                }
+                return@launch
             }
             if (view is LibraryView.Search) {
                 try {

@@ -168,7 +168,13 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean(KEY_RANDOM_MIX_ALL, false)
         set(value) = prefs.edit { putBoolean(KEY_RANDOM_MIX_ALL, value) }
 
+    /** Advanced search's ticked sections (Technical, File, Stats), kept as lms-material does. */
+    var advancedSearchSections: Set<String>
+        get() = prefs.getStringSet(KEY_ADV_SEARCH_SECTIONS, emptySet()).orEmpty().toSet()
+        set(value) = prefs.edit { putStringSet(KEY_ADV_SEARCH_SECTIONS, value) }
+
     private companion object {
+        const val KEY_ADV_SEARCH_SECTIONS = "advanced_search_sections"
         const val KEY_RANDOM_MIX_ALL = "random_mix_all_options"
         const val KEY_HOST = "server_host"
         const val KEY_WIFI_QUALITY = "wifi_quality"

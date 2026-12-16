@@ -118,6 +118,7 @@ import io.github.bakker.lyrion.core.art.CoverColours
 import io.github.bakker.lyrion.core.model.PlayMode
 import io.github.bakker.lyrion.core.model.Player
 import io.github.bakker.lyrion.core.model.Track
+import io.github.bakker.lyrion.core.rpc.AdvancedSearch
 import io.github.bakker.lyrion.core.rpc.RandomMixSettings
 import io.github.bakker.lyrion.core.rpc.LibraryItem
 import io.github.bakker.lyrion.core.rpc.QueueAction
@@ -198,6 +199,12 @@ interface PlayerUi {
     fun prepareAddToPlaylist(target: PlaylistTarget) = Unit
     fun dismissAddToPlaylist() = Unit
     fun addToPlaylist(name: String) = Unit
+
+    /** Advanced search (lms-material's): [reset] starts with empty fields, as from the search field. */
+    fun openAdvancedSearch(reset: Boolean) = Unit
+    fun dismissAdvancedSearch() = Unit
+    fun advancedSearchSection(section: AdvancedSearch.Section, on: Boolean) = Unit
+    fun runAdvancedSearch(query: AdvancedSearch.Query) = Unit
 
     /** Offline: how much of a playlist, album or track is on the phone, and taking it on or off. */
     fun downloadState(item: LibraryItem): DownloadState = DownloadState.None
@@ -353,6 +360,7 @@ fun PlayerShell(
         }
         // lms-material's Random Mix dialog, over whichever page opened it (Now Playing, Queue, Browse).
         state.randomMix?.let { edit -> key(edit.setup, edit.control) { RandomMixDialog(edit, ui) } }
+        state.advancedSearch?.let { edit -> AdvancedSearchDialog(edit, ui) }
         state.addToPlaylist?.let { info ->
             key(info.target) { AddToPlaylistDialog(info, ui::addToPlaylist, ui::dismissAddToPlaylist) }
         }

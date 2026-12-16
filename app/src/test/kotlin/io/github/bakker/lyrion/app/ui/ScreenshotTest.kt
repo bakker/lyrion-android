@@ -14,6 +14,7 @@ import android.graphics.Canvas
 import android.graphics.Color as AColor
 import android.graphics.Paint
 import android.graphics.Typeface
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -128,6 +129,30 @@ class ScreenshotTest {
                     androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.height(16.dp))
                     PlaylistNameField(listOf("Sunday", "Train to Brussels"), "Train to Brussels", {}, {})
                 }
+            }
+        }
+    }
+
+    /** The Advanced search dialog's body with the Technical section ticked. */
+    @Test fun advancedSearch() = shot("advanced-search") {
+        val edit = AdvancedSearchEdit(
+            query = io.github.bakker.lyrion.core.rpc.AdvancedSearch.Query()
+                .with("me_titlesearch", io.github.bakker.lyrion.core.rpc.AdvancedSearch.Criterion("LIKE", "love"))
+                .with("year", io.github.bakker.lyrion.core.rpc.AdvancedSearch.Criterion("BETWEEN", "1980-1989")),
+            options = io.github.bakker.lyrion.core.rpc.AdvancedSearch.Options(genres = listOf("3" to "Jazz")),
+            sections = setOf(io.github.bakker.lyrion.core.rpc.AdvancedSearch.Section.Technical),
+            lms9 = true,
+        )
+        androidx.compose.material3.Surface(
+            color = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = androidx.compose.ui.Modifier.fillMaxSize(),
+        ) {
+            androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.padding(24.dp)) {
+                androidx.compose.material3.Text("Advanced search", style = androidx.compose.material3.MaterialTheme.typography.headlineSmall)
+                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.weight(1f)) {
+                    AdvancedSearchFields(edit, edit.query) {}
+                }
+                AdvancedSearchButtons(edit, Ui) {}
             }
         }
     }
