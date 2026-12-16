@@ -56,16 +56,16 @@ class LmsClient(
     private val nextId = java.util.concurrent.atomic.AtomicInteger(1)
 
     /**
-     * Sends one command. [playerId] is the player's MAC-style id, or null/empty for server commands.
-     * Returns the "result" object of the answer.
-     */
-    /**
      * The virtual library the library lists are narrowed to (lms-material's "Change library"), or
      * null for All tracks; see [VirtualLibraries.withLibrary].
      */
     @Volatile
     var libraryId: String? = null
 
+    /**
+     * Sends one command. [playerId] is the player's MAC-style id, or null/empty for server commands.
+     * Returns the "result" object of the answer.
+     */
     suspend fun request(playerId: String?, vararg command: Any): JsonObject {
         val words = VirtualLibraries.withLibrary(command.map { it.toString() }, libraryId)
         val body = buildJsonObject {
