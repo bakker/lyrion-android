@@ -152,6 +152,11 @@ ICONS = {
     "Pin": ("svg", "pin"),
     "Unpin": ("svg", "unpin"),
     "Edit": ("icon", "image/edit"),
+    # Virtual libraries: Change library, Save as virtual library, remove in the chooser
+    # (js/actions.js "vlib", "save-vlib"; js/choice-dialog.js canremove)
+    "VirtualLibrary": ("svg", "virtual-library"),
+    "LibraryAdd": ("icon", "av/library_add"),
+    "Delete": ("icon", "action/delete"),
 }
 
 NUM = r"-?(?:\d+\.?\d*|\.\d+)(?:e-?\d+)?"

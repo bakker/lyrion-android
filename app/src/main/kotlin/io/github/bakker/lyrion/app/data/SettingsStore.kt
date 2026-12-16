@@ -12,6 +12,7 @@ import android.content.Context
 import androidx.core.content.edit
 import io.github.bakker.lyrion.core.model.ServerConfig
 import io.github.bakker.lyrion.core.quality.StreamQuality
+import io.github.bakker.lyrion.core.rpc.VirtualLibraries
 import io.github.bakker.lyrion.core.stream.NetworkProfile
 
 /** Persists the chosen server. Passwords stay in app-private storage and never enter bug reports. */
@@ -178,7 +179,13 @@ class SettingsStore(context: Context) {
         get() = prefs.getString(KEY_PINNED_HOME, null)
         set(value) = prefs.edit { putString(KEY_PINNED_HOME, value) }
 
+    /** The virtual library Browse shows (lms-material's "Change library"); "-1" = All tracks. */
+    var library: String
+        get() = prefs.getString(KEY_LIBRARY, null) ?: VirtualLibraries.ALL
+        set(value) = prefs.edit { putString(KEY_LIBRARY, value) }
+
     private companion object {
+        const val KEY_LIBRARY = "virtual_library"
         const val KEY_PINNED_HOME = "pinned_home"
         const val KEY_ADV_SEARCH_SECTIONS = "advanced_search_sections"
         const val KEY_RANDOM_MIX_ALL = "random_mix_all_options"

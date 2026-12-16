@@ -59,7 +59,15 @@ class LmsClient(
      * Sends one command. [playerId] is the player's MAC-style id, or null/empty for server commands.
      * Returns the "result" object of the answer.
      */
+    /**
+     * The virtual library the library lists are narrowed to (lms-material's "Change library"), or
+     * null for All tracks; see [VirtualLibraries.withLibrary].
+     */
+    @Volatile
+    var libraryId: String? = null
+
     suspend fun request(playerId: String?, vararg command: Any): JsonObject {
+        val words = VirtualLibraries.withLibrary(command.map { it.toString() }, libraryId)
         val body = buildJsonObject {
             put("id", nextId.getAndIncrement())
             put("method", "slim.request")
@@ -67,7 +75,7 @@ class LmsClient(
                 "params",
                 buildJsonArray {
                     add(JsonPrimitive(playerId ?: ""))
-                    add(buildJsonArray { command.forEach { add(JsonPrimitive(it.toString())) } })
+                    add(buildJsonArray { words.forEach { add(JsonPrimitive(it)) } })
                 },
             )
         }
