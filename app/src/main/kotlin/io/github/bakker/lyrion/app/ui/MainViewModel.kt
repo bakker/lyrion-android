@@ -1438,8 +1438,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
             _state.update { it.copy(screen = Screen.NowPlaying, libraryStack = emptyList()) }
             return
         }
-        _state.update { it.copy(libraryStack = stack, libraryItems = null, browsePage = null, searchResults = null, libraryMessage = null) }
-        loadLibrary(stack.last())
+        // Back shows the list as it was left, as lms-material's history does: Random Releases keeps
+        // its set until the refresh button asks for a new one.
+        shownLists.keys.retainAll(stack.toSet())
+        shownPages.keys.retainAll(stack.toSet())
+        val view = stack.last()
+        val items = shownLists[view]
+        val page = shownPages[view]
+        _state.update {
+            it.copy(libraryStack = stack, libraryItems = items, browsePage = page, searchResults = null, libraryMessage = null)
+        }
+        if (items == null && page == null) loadLibrary(view)
     }
 
     /** Loads the current library page again, e.g. for a new set of random releases. */
@@ -1618,7 +1627,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
     private suspend fun loadMenu(lms: LmsClient, view: LibraryView.Menu) {
         try {
             val page = lms.slimBrowse(state.value.selectedPlayerId, view.command, count = BROWSE_PAGE)
-            if (isShowing(view)) _state.update { it.copy(browsePage = page) }
+            if (isShowing(view)) {
+                shownPages[view] = page
+                _state.update { it.copy(browsePage = page) }
+            }
         } catch (e: IOException) {
             AppLog.w(TAG, "Browse request failed", e)
             if (isShowing(view)) {
@@ -1728,6 +1740,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         }
     }
 
+    /** What each page in the Browse history showed, for Back. */
+    private val shownLists = mutableMapOf<LibraryView, List<LibraryItem>>()
+    private val shownPages = mutableMapOf<LibraryView, SbPage>()
+
     /** Library lists stored on the phone, per server; cleared when the server rescans its library. */
     private val libraryCache by lazy { LibraryCache(java.io.File(app.cacheDir, "library")) }
 
@@ -1752,6 +1768,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
 
     private fun showLibrary(view: LibraryView, items: List<LibraryItem>) {
         if (!isShowing(view)) return
+        if (view != LibraryView.Home) shownLists[view] = items
         _state.update {
             if (view == LibraryView.Home) it.copy(newMusic = items) else it.copy(libraryItems = items)
         }
