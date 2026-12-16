@@ -1984,7 +1984,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
     }
 
     private fun updateManaged(id: String, change: (PlayerStatus) -> PlayerStatus) = _state.update { s ->
-        s.copy(managedPlayers = s.managedPlayers?.map { if (it.id == id && it.status != null) it.copy(status = change(it.status)) else it })
+        s.copy(managedPlayers = s.managedPlayers?.map { row -> row.status?.takeIf { row.id == id }?.let { row.copy(status = change(it)) } ?: row })
     }
 
     /** Tapping a player's name makes it the current one, as lms-material's setActive. */
