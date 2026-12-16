@@ -214,6 +214,13 @@ interface PlayerUi {
     fun renamePin(id: String, title: String) = Unit
     fun playPinnedStation(pin: Pin) = Unit
 
+    /** Virtual libraries (lms-material's "Change library" and "Save as virtual library"). */
+    fun openLibraryChooser() = Unit
+    fun dismissLibraryChooser() = Unit
+    fun selectVirtualLibrary(id: String) = Unit
+    fun deleteVirtualLibrary(id: String) = Unit
+    fun saveAsVirtualLibrary(name: String) = Unit
+
     /** Offline: how much of a playlist, album or track is on the phone, and taking it on or off. */
     fun downloadState(item: LibraryItem): DownloadState = DownloadState.None
     fun download(item: LibraryItem) = Unit
@@ -369,6 +376,7 @@ fun PlayerShell(
         // lms-material's Random Mix dialog, over whichever page opened it (Now Playing, Queue, Browse).
         state.randomMix?.let { edit -> key(edit.setup, edit.control) { RandomMixDialog(edit, ui) } }
         state.advancedSearch?.let { edit -> AdvancedSearchDialog(edit, ui) }
+        if (state.libraryChooser) VirtualLibraryDialog(state, ui)
         state.addToPlaylist?.let { info ->
             key(info.target) { AddToPlaylistDialog(info, ui::addToPlaylist, ui::dismissAddToPlaylist) }
         }

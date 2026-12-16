@@ -142,6 +142,11 @@ import io.github.bakker.lyrion.core.offline.queueDownloadEstimate
 import io.github.bakker.lyrion.core.rpc.saveQueue
 import io.github.bakker.lyrion.core.rpc.playlistTracks
 import io.github.bakker.lyrion.core.rpc.playlists
+import io.github.bakker.lyrion.core.rpc.VirtualLibraries
+import io.github.bakker.lyrion.core.rpc.VirtualLibrary
+import io.github.bakker.lyrion.core.rpc.deleteVirtualLibrary
+import io.github.bakker.lyrion.core.rpc.saveAsVirtualLibrary
+import io.github.bakker.lyrion.core.rpc.virtualLibraries
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import java.io.IOException
@@ -261,6 +266,12 @@ data class UiState(
     val advancedSearch: AdvancedSearchEdit? = null,
     /** Entries pinned to Home, in order (lms-material's "Pin to home screen"). */
     val pins: List<Pin> = Pins.DEFAULTS,
+    /** The server's virtual libraries, All tracks first; null until read. */
+    val libraries: List<VirtualLibrary>? = null,
+    /** The virtual library Browse shows ("-1" = All tracks). */
+    val libraryId: String = VirtualLibraries.ALL,
+    /** lms-material's "Select virtual library to use", while open. */
+    val libraryChooser: Boolean = false,
     val searchResults: SearchResults? = null,
     /** Short confirmation such as "Added to queue", cleared on the next action. */
     val libraryMessage: String? = null,
@@ -393,7 +404,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
 
+    /** Every request through it is narrowed to the chosen virtual library, as lms-material's are. */
     private var client: LmsClient? = null
+        set(value) {
+            value?.libraryId = state.value.libraryId
+            field = value
+        }
     private var comet: CometClient? = null
     private var pollJob: Job? = null
     private var serverJob: Job? = null
@@ -410,6 +426,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
 
     init {
         app.settings.pinnedHome?.let { json -> _state.update { it.copy(pins = Pins.decode(json)) } }
+        _state.update { it.copy(libraryId = app.settings.library) }
         val saved = app.settings.server
         // No network at all (a train between masts): show the music on the phone at once rather
         // than after the connection times out. The connection is still tried.
@@ -645,6 +662,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
                         viaTailscale = app.remote.isViaTailscale(config),
                         status = status,
                         setupCancelable = false,
+                        // Read again: the server may be another one, or its libraries changed.
+                        libraries = null,
                         // Keep the view on a refresh; otherwise open the last player, as lms-material does.
                         screen = if (it.screen in PLAYER_SCREENS && it.selectedPlayerId != null) it.screen else Screen.Players,
                     )
@@ -1458,6 +1477,81 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         flashLibraryMessage("Playing ${pin.title}")
     }
 
+    // --- Virtual libraries (lms-material's browseSelectVLib and SAVE_VLIB_ACTION) --------------
+
+    private suspend fun loadVirtualLibraries(lms: LmsClient) {
+        val libs = try {
+            lms.virtualLibraries()
+        } catch (e: IOException) {
+            AppLog.w(TAG, "Libraries request failed", e)
+            return
+        }
+        _state.update { it.copy(libraries = libs) }
+        // A library removed elsewhere (or another server's): back to All tracks.
+        if (libs.none { it.id == state.value.libraryId } && state.value.libraryId !in VirtualLibraries.ALL_IDS) {
+            applyLibrary(VirtualLibraries.ALL)
+        }
+    }
+
+    /** "Change library": the list is read afresh each time, as lms-material does. */
+    override fun openLibraryChooser() {
+        val lms = client ?: return
+        _state.update { it.copy(libraryChooser = true) }
+        viewModelScope.launch { loadVirtualLibraries(lms) }
+    }
+
+    override fun dismissLibraryChooser() {
+        _state.update { it.copy(libraryChooser = false) }
+    }
+
+    override fun selectVirtualLibrary(id: String) {
+        _state.update { it.copy(libraryChooser = false) }
+        applyLibrary(id)
+    }
+
+    private fun applyLibrary(id: String) {
+        if (id == state.value.libraryId) return
+        app.settings.library = id
+        client?.libraryId = id
+        shownLists.clear()
+        shownPages.clear()
+        _state.update { it.copy(libraryId = id, newMusic = null, libraryItems = null, browsePage = null, searchResults = null) }
+        // Every list from now on is the new library's: Home's New Music and the page on show.
+        val stack = state.value.libraryStack
+        if (stack.firstOrNull() == LibraryView.Home) loadLibrary(LibraryView.Home)
+        stack.lastOrNull()?.takeIf { it != LibraryView.Home }?.let { loadLibrary(it) }
+    }
+
+    override fun deleteVirtualLibrary(id: String) {
+        val lms = client ?: return
+        _state.update { s -> s.copy(libraries = s.libraries?.filterNot { it.id == id }) }
+        if (id == state.value.libraryId) applyLibrary(VirtualLibraries.ALL)
+        viewModelScope.launch {
+            try {
+                lms.deleteVirtualLibrary(id)
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Deleting virtual library failed", e)
+                loadVirtualLibraries(lms)
+            }
+        }
+    }
+
+    /** Saves what the advanced search found as a virtual library, with lms-material's messages. */
+    override fun saveAsVirtualLibrary(name: String) {
+        val lms = client ?: return
+        val view = state.value.libraryStack.lastOrNull() as? LibraryView.AdvancedSearchResults ?: return
+        viewModelScope.launch {
+            try {
+                lms.saveAsVirtualLibrary(view.query, name)
+                flashLibraryMessage("Saved virtual library.")
+                loadVirtualLibraries(lms)
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Saving virtual library failed", e)
+                flashLibraryMessage("Failed to save virtual library!")
+            }
+        }
+    }
+
     private fun flashLibraryMessage(message: String) {
         _state.update { it.copy(libraryMessage = message) }
         viewModelScope.launch {
@@ -1853,6 +1947,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
             if (state.value.groupDiscs == null) launch {
                 runCatching { lms.groupDiscs() }.onSuccess { v -> _state.update { it.copy(groupDiscs = v) } }
             }
+            // Home and My Music offer "Change library" once the server is known to have one.
+            if (state.value.libraries == null && (view == LibraryView.Home || view is LibraryView.MyMusic)) launch { loadVirtualLibraries(lms) }
             if (view is LibraryView.AdvancedSearchResults) {
                 try {
                     val results = lms.advancedSearch(view.query)
@@ -2080,7 +2176,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
             is LibraryView.PlaylistTracks -> "playlist:${view.playlist.id}"
             else -> return null
         }
-        return "${server.host}:${server.port}|$name"
+        return "${storeKey(server)}|$name"
+    }
+
+    /** Lists are stored per server and per virtual library. */
+    private fun storeKey(server: ServerConfig): String {
+        val lib = state.value.libraryId
+        return "${server.host}:${server.port}" + if (lib in VirtualLibraries.ALL_IDS) "" else "@lib$lib"
     }
 
     private fun isShowing(view: LibraryView) = view == LibraryView.Home || state.value.libraryStack.lastOrNull() == view
@@ -2099,7 +2201,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
      */
     private suspend fun loadRandomReleases(lms: LmsClient, view: LibraryView.Category) {
         val server = state.value.server ?: return
-        val key = "${server.host}:${server.port}|random-next"
+        val key = "${storeKey(server)}|random-next"
         val ready = withContext(Dispatchers.IO) { libraryCache.get(key) }
         try {
             if (ready != null) {

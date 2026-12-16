@@ -207,6 +207,30 @@ class ScreenshotTest {
         )
     }
 
+    private val libraries = listOf(
+        io.github.bakker.lyrion.core.rpc.VirtualLibrary("-1", "All tracks"),
+        io.github.bakker.lyrion.core.rpc.VirtualLibrary("8f1c", "Classical"),
+        io.github.bakker.lyrion.core.rpc.VirtualLibrary("2b7e", "Jazz"),
+    )
+
+    /** Home with a virtual library chosen: "Change library" in the toolbar, its name under the title. */
+    @Test fun browseLibrary() = shot("browse-library") {
+        LibraryContent(playing.copy(screen = Screen.Library, libraries = libraries, libraryId = "2b7e"), Ui, greenCover)
+    }
+
+    /** lms-material's "Select virtual library to use". */
+    @Test fun virtualLibraries() = shot("virtual-libraries") {
+        androidx.compose.material3.Surface(
+            color = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = androidx.compose.ui.Modifier.fillMaxSize(),
+        ) {
+            androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.padding(24.dp)) {
+                androidx.compose.material3.Text("Select virtual library to use", style = androidx.compose.material3.MaterialTheme.typography.headlineSmall)
+                VirtualLibraryList(libraries, "2b7e", Ui)
+            }
+        }
+    }
+
     /** My Music > Random Mix: the mixes saved on the server. */
     @Test fun randomMixes() = shot("random-mixes") {
         LibraryContent(

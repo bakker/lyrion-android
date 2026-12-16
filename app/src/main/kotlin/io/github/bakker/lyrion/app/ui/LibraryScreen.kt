@@ -116,17 +116,32 @@ fun LibraryContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
     }
     val home = state.libraryStack.firstOrNull() ?: LibraryView.Home
     var searching by rememberSaveable { mutableStateOf(false) }
+    var savingLibrary by rememberSaveable { mutableStateOf(false) }
+    // lms-material offers "Change library" on Home and My Music once the server has a library,
+    // and names the chosen one under the title unless it is All tracks.
+    val libraryPage = view == LibraryView.Home || view == LibraryView.MyMusic()
+    val libraries = state.libraries.orEmpty()
+    val libraryName = libraries.firstOrNull { it.id == state.libraryId && !it.isAll }?.name
     PlayerShell(
         state,
         ui,
         cover,
         bottomBar = { MiniPlayer(state, ui, cover, LmsIcons.QueueMusicOutline, "Queue", ui::openQueue) },
     ) {
-        SubToolbar(title, onBack = if (state.libraryStack.size <= 1) null else ui::libraryBack) {
+        SubToolbar(
+            title,
+            subtitle = if (libraryPage) libraryName else null,
+            onBack = if (state.libraryStack.size <= 1) null else ui::libraryBack,
+        ) {
+            if (libraryPage && libraries.size > 1) {
+                IconButton(onClick = ui::openLibraryChooser) { Icon(LmsIcons.VirtualLibrary, contentDescription = "Change library") }
+            }
             if (view == LibraryView.Category(BrowseCategory.RandomReleases) || view is LibraryView.Menu) {
                 IconButton(onClick = ui::libraryRefresh) { Icon(LmsIcons.Refresh, contentDescription = "Reload") }
             }
             if (view is LibraryView.AdvancedSearchResults) {
+                // lms-material puts "Save as virtual library" first on the results' toolbar.
+                if (state.searchResults?.isEmpty == false) IconButton(onClick = { savingLibrary = true }) { Icon(LmsIcons.LibraryAdd, contentDescription = "Save as virtual library") }
                 IconButton(onClick = { ui.openAdvancedSearch(reset = false) }) { Icon(LmsIcons.DatabaseSearch, contentDescription = "Advanced search") }
             }
             if (view == LibraryView.RandomMixes) {
@@ -162,6 +177,12 @@ fun LibraryContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
                     color = MaterialTheme.colorScheme.inverseOnSurface,
                 )
             }
+        }
+    }
+    if (savingLibrary) {
+        SaveVirtualLibraryDialog(onDismiss = { savingLibrary = false }) { name ->
+            savingLibrary = false
+            ui.saveAsVirtualLibrary(name)
         }
     }
     if (searching) {

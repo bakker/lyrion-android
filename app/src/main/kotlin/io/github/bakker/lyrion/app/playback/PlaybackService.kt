@@ -297,8 +297,10 @@ class PlaybackService : MediaLibraryService() {
             AppLog.w(TAG, "Android Auto: cannot reach the server: ${e.message}")
             return null
         }
-        browseClient?.let { if (it.config == config) return it }
-        return LmsClient(config).also { browseClient = it }
+        // The virtual library chosen in Browse narrows Android Auto's lists too.
+        val library = app.settings.library
+        browseClient?.let { if (it.config == config) return it.also { c -> c.libraryId = library } }
+        return LmsClient(config).also { it.libraryId = library; browseClient = it }
     }
 
     /** The last full list per folder, so Android Auto's pages come from one consistent list. */
