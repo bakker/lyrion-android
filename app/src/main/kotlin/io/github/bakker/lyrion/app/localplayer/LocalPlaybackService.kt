@@ -378,6 +378,12 @@ class LocalPlaybackService : Service() {
                     AppLog.i(TAG, "LMS started playback; the phone player takes over from the downloads")
                     endHandover()
                 }
+                // STMc first, as squeezelite does. LMS ignores every status report (STMd, STMs,
+                // STMu, ...) from a player that has never sent STMc since LMS made its player
+                // record (Slim::Player::Squeezebox2::statHandler). Without it, after an LMS
+                // restart or the phone being away for over 5 minutes, LMS never hears that a
+                // track is downloaded or has ended, and the next track never comes.
+                sendStatus(StatusType.Connecting)
                 sentTrackStartStatus = false // a new strm-s needs a new STMs
                 sentDecoderReady = false
                 sentBufferReady = command.autoStart
