@@ -10,6 +10,7 @@ package io.github.bakker.lyrion.app.playback
 
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Context
 import android.database.Cursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
@@ -18,6 +19,8 @@ import io.github.bakker.lyrion.core.rpc.Library
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.io.RandomAccessFile
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import okhttp3.Credentials
 import okhttp3.OkHttpClient
@@ -58,26 +61,45 @@ class ArtworkProvider : ContentProvider() {
             throw FileNotFoundException(e.message)
         }
 
-        val dir = File(context.cacheDir, "car-artwork").apply { mkdirs() }
+        val dir = cacheDir(context)
         val name = if (size == SMALL) id else "$id-$size"
         val file = File(dir, "$name.jpg")
-        if (!file.exists() || System.currentTimeMillis() - file.lastModified() > MAX_AGE_MS) {
-            val request = Request.Builder().url(Library.coverUrl(config, id, size)).apply {
-                val user = config.username
-                if (!user.isNullOrEmpty()) header("Authorization", Credentials.basic(user, config.password.orEmpty()))
-            }.build()
-            try {
-                http.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) throw FileNotFoundException("HTTP ${response.code}")
-                    val tmp = File(dir, "$name.tmp")
-                    tmp.outputStream().use { out -> response.body.byteStream().copyTo(out) }
-                    tmp.renameTo(file)
+        // Android Auto, the media session's bitmap loader and the notification often ask for the
+        // same cover at the same moment (every track change). One download per file at a time,
+        // or two writers end up in one file and the car shows a cover that breaks off halfway.
+        synchronized(locks.computeIfAbsent(name) { Any() }) {
+            if (!file.exists() || System.currentTimeMillis() - file.lastModified() > MAX_AGE_MS) {
+                val request = Request.Builder().url(Library.coverUrl(config, id, size)).apply {
+                    val user = config.username
+                    if (!user.isNullOrEmpty()) header("Authorization", Credentials.basic(user, config.password.orEmpty()))
+                }.build()
+                try {
+                    download(request, dir, file)
+                } catch (e: IOException) {
+                    if (!file.exists()) throw FileNotFoundException(e.message)
                 }
-            } catch (e: IOException) {
-                if (!file.exists()) throw FileNotFoundException(e.message)
             }
         }
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+    }
+
+    /** Fetches into a temp file of its own and keeps it only when the whole image arrived. */
+    private fun download(request: Request, dir: File, file: File) {
+        val tmp = File.createTempFile(file.nameWithoutExtension, ".tmp", dir)
+        try {
+            val sizeKnown = http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) throw FileNotFoundException("HTTP ${response.code}")
+                val expected = response.body.contentLength()
+                val copied = tmp.outputStream().use { out -> response.body.byteStream().copyTo(out) }
+                if (expected >= 0 && copied != expected) throw IOException("Cover cut off: $copied of $expected bytes")
+                expected >= 0
+            }
+            // Without a length from the server, look for the image's end marker instead.
+            if (!sizeKnown && !isCompleteImage(tmp)) throw IOException("Cover cut off: ${tmp.length()} bytes")
+            if (!tmp.renameTo(file)) throw IOException("Cannot store cover")
+        } finally {
+            tmp.delete()
+        }
     }
 
     override fun getType(uri: Uri) = "image/jpeg"
@@ -94,6 +116,38 @@ class ArtworkProvider : ContentProvider() {
         private const val MAX_AGE_MS = 7L * 24 * 3600 * 1000
         /** LMS cover ids are hex or numeric, sometimes with a dash. */
         private val COVER_ID = Regex("[A-Za-z0-9-]{1,64}")
+        private val locks = ConcurrentHashMap<String, Any>()
+
+        /** Renamed from "car-artwork", whose files may hold covers that were cut off. */
+        private const val CACHE_DIR = "car-artwork-2"
+        private const val OLD_CACHE_DIR = "car-artwork"
+
+        private fun cacheDir(context: Context): File {
+            val dir = File(context.cacheDir, CACHE_DIR)
+            if (!dir.exists()) File(context.cacheDir, OLD_CACHE_DIR).deleteRecursively()
+            return dir.apply { mkdirs() }
+        }
+
+        /**
+         * True when [file] ends like a whole JPEG (end-of-image marker) or PNG (IEND chunk).
+         * Other formats can't be checked this way and are taken as they are.
+         */
+        internal fun isCompleteImage(file: File): Boolean {
+            val length = file.length()
+            if (length < 8) return false
+            RandomAccessFile(file, "r").use { f ->
+                val head = ByteArray(4).also { f.readFully(it) }
+                val tailSize = minOf(length, 64L).toInt()
+                val tail = ByteArray(tailSize).also { f.seek(length - tailSize); f.readFully(it) }
+                return when {
+                    head[0] == 0xFF.toByte() && head[1] == 0xD8.toByte() ->
+                        (0 until tailSize - 1).any { tail[it] == 0xFF.toByte() && tail[it + 1] == 0xD9.toByte() }
+                    head[0] == 0x89.toByte() && head[1] == 'P'.code.toByte() && head[2] == 'N'.code.toByte() ->
+                        String(tail, Charsets.ISO_8859_1).contains("IEND")
+                    else -> true
+                }
+            }
+        }
 
         fun uri(authority: String, coverId: String, size: Int = SMALL): Uri =
             Uri.Builder().scheme("content").authority(authority).appendPath("cover").appendPath(coverId).apply {
