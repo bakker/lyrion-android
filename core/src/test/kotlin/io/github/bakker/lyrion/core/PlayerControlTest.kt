@@ -111,4 +111,15 @@ class PlayerControlTest {
         client.seek("p", 61.25)
         assertEquals(listOf("time", "61.3"), sentCommand().second)
     }
+
+    /** LMS restarts the track on "play" when the player was paused and then switched off (#77). */
+    @Test
+    fun playSwitchesThePlayerOnBeforeResuming() = runTest {
+        repeat(3) { server.enqueue(ok) }
+        client.playPause("p", PlayMode.Stop)
+        assertEquals(listOf("power", "1"), sentCommand().second)
+        assertEquals(listOf("pause", "0"), sentCommand().second)
+        client.playPause("p", PlayMode.Pause)
+        assertEquals(listOf("pause", "0"), sentCommand().second)
+    }
 }
