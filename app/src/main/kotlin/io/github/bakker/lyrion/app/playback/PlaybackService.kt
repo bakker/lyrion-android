@@ -530,7 +530,10 @@ class PlaybackService : MediaLibraryService() {
             scope.launch { runCatching { lms.pause(id) }; fetchStatus() }
         } else if (!inCall && pausedForCall) {
             pausedForCall = false
-            if (app.settings.resumeAfterCall) {
+            if (status?.isPoweredOn == false) {
+                // Left the car during the call. Resuming would switch the player on again.
+                AppLog.i(TAG, "Call ended; the player is switched off, not resuming")
+            } else if (app.settings.resumeAfterCall) {
                 AppLog.i(TAG, "Call ended; resuming")
                 scope.launch { runCatching { lms.resume(id) }; fetchStatus() }
             }

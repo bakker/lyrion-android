@@ -32,7 +32,18 @@ internal const val STATUS_TAGS = "tags:aAlcdKNxytiqse"
 suspend fun LmsClient.playerStatus(playerId: String): PlayerStatus =
     PlayerControl.parseStatus(playerId, request(playerId, "status", "-", 1, STATUS_TAGS))
 
-suspend fun LmsClient.play(playerId: String) { request(playerId, "play") }
+/**
+ * Plays on, from where the player was: also when it was paused and then switched off, as on
+ * leaving the car. LMS calls a player that is off "stopped" and answers "play" by starting the
+ * track again, although it still knows the position. So switch it on first (its "On power on"
+ * setting applies); "pause 0" then resumes when paused, starts when stopped, and does nothing
+ * when it already plays.
+ */
+suspend fun LmsClient.play(playerId: String) {
+    setPower(playerId, true)
+    resume(playerId)
+}
+
 suspend fun LmsClient.pause(playerId: String) { request(playerId, "pause", 1) }
 suspend fun LmsClient.resume(playerId: String) { request(playerId, "pause", 0) }
 suspend fun LmsClient.stop(playerId: String) { request(playerId, "stop") }

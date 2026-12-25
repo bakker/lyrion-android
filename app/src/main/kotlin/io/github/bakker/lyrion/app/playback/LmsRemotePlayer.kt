@@ -269,8 +269,9 @@ class LmsRemotePlayer(
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> = send { id ->
         when {
             !playWhenReady -> pause(id)
-            status?.mode == PlayMode.Stop -> play(id)
-            else -> resume(id)
+            status?.mode == PlayMode.Pause -> resume(id)
+            // Stopped, switched off, or not known yet (Android Auto just connected).
+            else -> play(id)
         }
     }
 
