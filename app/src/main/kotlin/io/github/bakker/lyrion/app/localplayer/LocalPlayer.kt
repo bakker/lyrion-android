@@ -47,6 +47,7 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.extractor.DefaultExtractorsFactory
 import io.github.bakker.lyrion.core.stream.NetworkSimulator
+import io.github.bakker.lyrion.core.stream.StreamClock
 import io.github.bakker.lyrion.core.stream.StreamDownload
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
@@ -151,6 +152,7 @@ class LocalPlayer(
         AudioTrackAudioOutputProvider.Builder(context).build()
     )
     private val playbackPositionTimestamp = AudioTimestamp()
+    private val streamClock = StreamClock()
 
     init {
         dataSourceFactory = initDataSourceFactory()
@@ -368,12 +370,15 @@ class LocalPlayer(
             .latestAudioTrack
             ?.takeIf { readyForPlaybackOrBuffering && audioProcessor.hasProcessedData }
         if (track?.getTimestamp(playbackPositionTimestamp) == true) {
-            val timestampAge = (nowNanos - playbackPositionTimestamp.nanoTime)
-                .toDuration(DurationUnit.NANOSECONDS)
-            val framesElapsed =
-                playbackPositionTimestamp.framePosition + audioProcessor.skippedFrames
-            val position = framesElapsed / track.sampleRate.toDouble()
-            return position.toDuration(DurationUnit.SECONDS) + timestampAge
+            return streamClock.position(
+                output = track,
+                frames = playbackPositionTimestamp.framePosition,
+                frameNanos = playbackPositionTimestamp.nanoTime,
+                sampleRate = track.sampleRate,
+                skippedFrames = audioProcessor.skippedFrames,
+                playerPosition = player.currentPosition.coerceAtLeast(0).toDuration(DurationUnit.MILLISECONDS),
+                nowNanos = nowNanos,
+            )
         }
         // Fall back to ExoPlayer's own position estimate (e.g. when the AudioTrack
         // timestamp isn't available). The server needs a correct position to deliver the
@@ -404,10 +409,20 @@ class LocalPlayer(
         ) {
             applyReplayGain()
         }
-        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) advances++
+        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
+            advances++
+            // Before the track start is reported below: that report carries the position.
+            streamClock.onNextStream()
+        }
         if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && readyForPlayback && !paused) {
             onPlaybackAdvancedToNextTrack()
         }
+    }
+
+    /** Also false when playback is held up while [paused] is not set, as during a phone call. */
+    override fun onIsPlayingChanged(isPlaying: Boolean) {
+        super.onIsPlayingChanged(isPlaying)
+        streamClock.onPlayingChanged(isPlaying, System.nanoTime())
     }
 
     override fun onPlaybackStateChanged(playbackState: Int) {
@@ -417,6 +432,7 @@ class LocalPlayer(
             "Playback state change $lastPlaybackState -> $playbackState",
             player.playerError?.takeIf { playbackState == Player.STATE_IDLE }
         )
+        if (playbackState == Player.STATE_IDLE) streamClock.onStopped()
         when (playbackState) {
             Player.STATE_BUFFERING, Player.STATE_READY ->
                 onPlaybackReady(playbackState == Player.STATE_BUFFERING)
