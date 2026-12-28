@@ -8,6 +8,7 @@
 
 package io.github.bakker.lyrion.app.playback
 
+import android.os.SystemClock
 import io.github.bakker.lyrion.app.AppLog
 import io.github.bakker.lyrion.app.LyrionApp
 import io.github.bakker.lyrion.app.localplayer.LocalPlaybackService
@@ -37,6 +38,8 @@ class CarPower(private val app: LyrionApp, private val scope: CoroutineScope) {
     fun start() = monitor.start()
 
     private fun onCarConnectionChanged(connected: Boolean) {
+        app.playback.carConnectedAt = if (connected) SystemClock.elapsedRealtime() else null
+        app.playback.carConnected.value = connected
         val settings = app.settings
         if (!settings.localPlayerEnabled || !settings.powerOffOnCarDisconnect) return
         job?.cancel()

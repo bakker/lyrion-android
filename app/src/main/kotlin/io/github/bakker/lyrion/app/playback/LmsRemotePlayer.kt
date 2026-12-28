@@ -10,6 +10,7 @@ package io.github.bakker.lyrion.app.playback
 
 import android.net.Uri
 import android.os.Looper
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.DeviceInfo
@@ -55,6 +56,8 @@ class LmsRemotePlayer(
     private val scope: CoroutineScope,
     /** Fetches the status again after a command, so the notification catches up right away. */
     private val refreshNow: suspend () -> Unit,
+    /** Plays what was asked for by voice ("play Dummy by Portishead"). */
+    private val playSearch: suspend (query: String) -> Unit,
     /** Plays a browse item chosen in Android Auto or another media browser, by its media id. */
     private val playMediaId: suspend (String) -> Unit,
     /** The artwork provider's authority, for now-playing covers that Android Auto can load. */
@@ -65,6 +68,8 @@ class LmsRemotePlayer(
     private var playerId: String? = null
     private var status: PlayerStatus? = null
     private var currentIndex = 0
+    /** When an item was last chosen in Android Auto; see [handleSetPlayWhenReady]. */
+    private var chosenAt: Long? = null
     /** The fetched queue entries, in play order (contiguous LMS queue indexes). */
     private var queue: List<QueueItem> = emptyList()
     /** The LMS queue index of each entry of the playlist last returned by [getState]. */
@@ -199,7 +204,7 @@ class LmsRemotePlayer(
         return State.Builder()
             .setAvailableCommands(commands)
             .setPlaylist(playlist)
-            .setPlaylistMetadata(QUEUE_METADATA)
+            .setPlaylistMetadata(queueMetadata(s))
             .setCurrentMediaItemIndex(currentIndex)
             .setPlayWhenReady(playing, Player.PLAY_WHEN_READY_CHANGE_REASON_REMOTE)
             .setPlaybackState(if (s.mode == PlayMode.Stop || !s.isPoweredOn) Player.STATE_IDLE else Player.STATE_READY)
@@ -225,13 +230,17 @@ class LmsRemotePlayer(
     ): ListenableFuture<*> {
         val item = mediaItems.getOrNull(if (startIndex == C.INDEX_UNSET) 0 else startIndex)
             ?: return Futures.immediateVoidFuture()
+        val query = item.requestMetadata.searchQuery
+        // "Play music": nothing in particular, so the play that follows resumes the queue.
+        if (query != null && query.isBlank()) return Futures.immediateVoidFuture()
+        chosenAt = SystemClock.elapsedRealtime()
         val done = SettableFuture.create<Unit>()
         scope.launch {
             try {
-                playMediaId(item.mediaId)
+                if (query != null) playSearch(query) else playMediaId(item.mediaId)
                 refreshNow()
             } catch (e: IOException) {
-                AppLog.w(TAG, "Could not play ${item.mediaId}: ${e.message}")
+                AppLog.w(TAG, "Could not play ${query ?: item.mediaId}: ${e.message}")
             } finally {
                 done.set(Unit)
             }
@@ -261,17 +270,33 @@ class LmsRemotePlayer(
             .build()
     }
 
+    /** The heading of Android Auto's queue, with the place in it, as lms-material's app shows it. */
+    private fun queueMetadata(s: PlayerStatus): MediaMetadata {
+        val at = s.queueIndex
+        val title = if (at != null && s.queueLength > 0) "Queue · ${at + 1} of ${s.queueLength}" else "Queue"
+        return MediaMetadata.Builder().setTitle(title).build()
+    }
+
     private fun placeholder(index: Int) =
         MediaItemData.Builder("q$index")
             .setMediaItem(MediaItem.Builder().setMediaId("q$index").build())
             .build()
 
-    override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> = send { id ->
-        when {
-            !playWhenReady -> pause(id)
-            status?.mode == PlayMode.Pause -> resume(id)
-            // Stopped, switched off, or not known yet (Android Auto just connected).
-            else -> play(id)
+    override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
+        val chosen = chosenAt
+        chosenAt = null
+        if (playWhenReady && chosen != null && SystemClock.elapsedRealtime() - chosen < CHOSEN_PLAY_MS) {
+            // Android Auto sends play right after every choice. What was chosen already plays if it
+            // should; "Add to queue", another player or library must not start anything.
+            return Futures.immediateVoidFuture()
+        }
+        return send { id ->
+            when {
+                !playWhenReady -> pause(id)
+                status?.mode == PlayMode.Pause -> resume(id)
+                // Stopped, switched off, or not known yet (Android Auto just connected).
+                else -> play(id)
+            }
         }
     }
 
@@ -323,9 +348,9 @@ class LmsRemotePlayer(
     private companion object {
         const val TAG = "RemotePlayer"
         const val VOLUME_STEP = 5
+        const val CHOSEN_PLAY_MS = 1_000L
         /** Already played queue entries kept at the top of the published queue. */
         const val PLAYED_SHOWN = 1
-        val QUEUE_METADATA: MediaMetadata = MediaMetadata.Builder().setTitle("Queue").build()
         val BROWSE_COMMANDS: Player.Commands = Player.Commands.Builder()
             .addAll(Player.COMMAND_SET_MEDIA_ITEM, Player.COMMAND_CHANGE_MEDIA_ITEMS, Player.COMMAND_PREPARE)
             .build()

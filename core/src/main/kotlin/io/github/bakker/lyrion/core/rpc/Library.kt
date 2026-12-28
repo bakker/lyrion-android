@@ -38,6 +38,10 @@ data class LibraryItem(
     val contiguousGroups: Boolean = true,
     /** Listed as one of the albums of a work. */
     val ofWork: Boolean = false,
+    /** What LMS sorts it by (tag s), for the letters of a long list. */
+    val sortKey: String? = null,
+    /** An album's release type (tag W), e.g. "ALBUM", "EP", "SINGLE". */
+    val releaseType: String? = null,
 ) {
     /** lms-material's badge for this album; [groupDiscs] is LMS's "group discs" preference ([LmsClient.groupDiscs]). */
     fun grouping(groupDiscs: Boolean): AlbumGrouping =
@@ -194,6 +198,23 @@ suspend fun LmsClient.queueItem(playerId: String, item: LibraryItem, action: Que
     request(playerId, *params.toTypedArray())
 }
 
+/**
+ * Replaces the queue with an album or playlist and starts at [trackId] ([index] in the list), as
+ * lms-material does when a track in one is tapped. The library is always named: without it LMS
+ * filters by the player's own library view, which may not be the list the user sees.
+ */
+suspend fun LmsClient.playFrom(playerId: String, item: LibraryItem, index: Int, trackId: String?) {
+    val library = "library_id:" + (libraryId ?: VirtualLibraries.ALL)
+    if (item.kind == LibraryKind.Album) {
+        // By track id, so the order is exactly that of the list.
+        val ids = albumTracks(item.id).items.map { it.id }
+        val at = ids.indexOf(trackId).takeIf { it >= 0 } ?: index
+        request(playerId, "playlistcontrol", "cmd:load", "track_id:" + ids.joinToString(","), "play_index:$at", library)
+    } else {
+        request(playerId, "playlistcontrol", "cmd:load", "playlist_id:${item.id}", "play_index:$index", library)
+    }
+}
+
 object Library {
     /** Cover URL for an [LibraryItem.artworkId], resized by the server. */
     fun coverUrl(config: ServerConfig, artworkId: String, size: Int = 150): String =
@@ -201,7 +222,12 @@ object Library {
 
     fun parseArtists(r: JsonObject) = LibraryPage(
         items = r.loop("artists_loop").mapNotNull { a ->
-            LibraryItem(LibraryKind.Artist, a.str("id") ?: return@mapNotNull null, a.str("artist") ?: "Unknown artist")
+            LibraryItem(
+                LibraryKind.Artist,
+                a.str("id") ?: return@mapNotNull null,
+                a.str("artist") ?: "Unknown artist",
+                sortKey = a.str("textkey"),
+            )
         },
         total = r.int("count") ?: 0,
     )
@@ -220,6 +246,12 @@ object Library {
                 groupCount = a.int("group_count"),
                 contiguousGroups = a.str("contiguous_groups") != "0",
                 ofWork = ofWork,
+                sortKey = a.str("textkey"),
+                releaseType = when {
+                    // As lms-material: a compilation LMS knows as a plain album counts as a compilation.
+                    a.str("compilation") == "1" && (a.str("release_type") ?: "ALBUM").equals("ALBUM", true) -> "COMPILATION"
+                    else -> a.str("release_type")?.uppercase()
+                },
             )
         },
         total = r.int("count") ?: 0,
@@ -272,6 +304,7 @@ object Library {
                 subtitle = w.str("composer"),
                 artworkId = w.str("artwork_track_id"),
                 composerId = w.str("composer_id"),
+                sortKey = w.str("textkey"),
             )
         },
         total = r.int("count") ?: 0,

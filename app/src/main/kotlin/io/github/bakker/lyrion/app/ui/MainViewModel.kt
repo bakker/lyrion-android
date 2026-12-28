@@ -9,6 +9,7 @@
 package io.github.bakker.lyrion.app.ui
 
 import android.os.SystemClock
+import io.github.bakker.lyrion.core.car.CarTab
 import io.github.bakker.lyrion.core.quality.StreamQuality
 import io.github.bakker.lyrion.app.quality.MediaQualityStatus
 import io.github.bakker.lyrion.core.stream.NetworkProfile
@@ -284,6 +285,12 @@ data class UiState(
     val wallpaperColours: Boolean = false,
     val localPlayerEnabled: Boolean = false,
     val powerOffOnCarDisconnect: Boolean = true,
+    /** Android Auto settings: tab order, what choosing an album does, extra lists, a car's own play. */
+    val carTabs: List<CarTab> = CarTab.entries,
+    val carAlbumPlays: Boolean = false,
+    val carUnplayed: Boolean = true,
+    val carRediscover: Boolean = false,
+    val carIgnoreConnectPlay: Boolean = false,
     /** Hidden developer options, and the poor network they simulate. */
     val developerOptions: Boolean = false,
     val simulatedNetwork: NetworkProfile = NetworkProfile.Off,
@@ -391,6 +398,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
             wallpaperColours = app.settings.wallpaperColours,
             localPlayerEnabled = app.settings.localPlayerEnabled,
             powerOffOnCarDisconnect = app.settings.powerOffOnCarDisconnect,
+            carTabs = app.settings.carTabs,
+            carAlbumPlays = app.settings.carAlbumPlays,
+            carUnplayed = app.settings.carUnplayed,
+            carRediscover = app.settings.carRediscover,
+            carIgnoreConnectPlay = app.settings.carIgnoreConnectPlay,
             developerOptions = app.settings.developerOptions,
             simulatedNetwork = app.settings.simulatedNetwork,
             simulatedDrops = app.settings.simulatedDrops,
@@ -427,6 +439,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
     init {
         app.settings.pinnedHome?.let { json -> _state.update { it.copy(pins = Pins.decode(json)) } }
         _state.update { it.copy(libraryId = app.settings.library) }
+        // Another library chosen in Android Auto counts here too.
+        viewModelScope.launch { app.playback.libraryChanges.collect { applyLibrary(app.settings.library) } }
         val saved = app.settings.server
         // No network at all (a train between masts): show the music on the phone at once rather
         // than after the connection times out. The connection is still tried.
@@ -1035,6 +1049,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         _state.update { it.copy(powerOffOnCarDisconnect = enabled) }
     }
 
+    fun setCarTabs(order: List<CarTab>) {
+        app.settings.carTabs = order
+        _state.update { it.copy(carTabs = order) }
+        app.playback.carSettingsChanges.value++
+    }
+
+    fun setCarAlbumPlays(plays: Boolean) {
+        app.settings.carAlbumPlays = plays
+        _state.update { it.copy(carAlbumPlays = plays) }
+        app.playback.carSettingsChanges.value++
+    }
+
+    fun setCarUnplayed(shown: Boolean) {
+        app.settings.carUnplayed = shown
+        _state.update { it.copy(carUnplayed = shown) }
+        app.playback.carSettingsChanges.value++
+    }
+
+    fun setCarRediscover(shown: Boolean) {
+        app.settings.carRediscover = shown
+        _state.update { it.copy(carRediscover = shown) }
+        app.playback.carSettingsChanges.value++
+    }
+
+    fun setCarIgnoreConnectPlay(ignore: Boolean) {
+        app.settings.carIgnoreConnectPlay = ignore
+        _state.update { it.copy(carIgnoreConnectPlay = ignore) }
+    }
+
     fun setResumeAfterCall(enabled: Boolean) {
         app.settings.resumeAfterCall = enabled
         _state.update { it.copy(resumeAfterCall = enabled) }
@@ -1511,7 +1554,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
 
     private fun applyLibrary(id: String) {
         if (id == state.value.libraryId) return
+        val fromCar = app.settings.library == id
         app.settings.library = id
+        if (!fromCar) app.playback.libraryChanges.value++
         client?.libraryId = id
         shownLists.clear()
         shownPages.clear()

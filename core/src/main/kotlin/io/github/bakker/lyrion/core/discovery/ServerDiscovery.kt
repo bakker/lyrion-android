@@ -35,11 +35,13 @@ class ServerDiscovery(
     private val configureSocket: (DatagramSocket) -> Unit = {},
     private val onSendError: (InetAddress, IOException) -> Unit = { _, _ -> },
     private val onSetupError: (IOException) -> Unit = {},
+    /** False when [configureSocket] binds the socket to an address itself. */
+    private val bound: Boolean = true,
 ) {
     suspend fun discover(timeoutMillis: Long = 3000, attempts: Int = 2): List<DiscoveredServer> =
         withContext(Dispatchers.IO) {
             val found = linkedMapOf<String, DiscoveredServer>()
-            DatagramSocket().use { socket ->
+            (if (bound) DatagramSocket() else DatagramSocket(null)).use { socket ->
                 try {
                     configureSocket(socket)
                 } catch (e: IOException) {
@@ -93,6 +95,19 @@ class ServerDiscovery(
             val broadcast = ip or mask.inv()
             val bytes = ByteArray(4) { i -> (broadcast ushr (24 - 8 * i)).toByte() }
             return InetAddress.getByAddress(bytes) as Inet4Address
+        }
+
+        /**
+         * The other addresses of a small network ([prefixLength] 24 to 30), to ask one by one: some
+         * phones don't deliver broadcasts to the devices on their own hotspot. Empty for larger ones.
+         */
+        fun subnetHosts(address: Inet4Address, prefixLength: Int): List<Inet4Address> {
+            if (prefixLength !in 24..30) return emptyList()
+            val ip = address.address.fold(0) { acc, b -> (acc shl 8) or (b.toInt() and 0xff) }
+            val mask = -1 shl (32 - prefixLength)
+            return ((ip and mask) + 1 until (ip or mask.inv())).filter { it != ip }.map { host ->
+                InetAddress.getByAddress(ByteArray(4) { i -> (host ushr (24 - 8 * i)).toByte() }) as Inet4Address
+            }
         }
     }
 }

@@ -56,7 +56,7 @@ class QueueControlTest {
         assertEquals(1, page.currentIndex)
         assertEquals(listOf("One", "Two", "Three"), page.items.map { it.track.title })
         assertEquals(2, page.items[2].index)
-        assertEquals(listOf("status", "0", "500", "tags:aAlcdKNxytiqse"), sent())
+        assertEquals(listOf("status", "0", "500", "tags:aAlcdKNxytiqseR"), sent())
         assertEquals(listOf("status", "-", "1", "tags:DD"), sent())
         assertEquals(233713.5, page.duration!!, 0.001)
     }
@@ -74,7 +74,7 @@ class QueueControlTest {
     fun readsOnePageWithoutDuration() = runTest {
         server.enqueue(MockResponse().setBody("""{"result":{"playlist_tracks":900,"playlist_loop":[{"playlist index":150,"title":"X"}]}}"""))
         val page = client.queue("p", 150, 500, withDuration = false)
-        assertEquals(listOf("status", "150", "500", "tags:aAlcdKNxytiqse"), sent())
+        assertEquals(listOf("status", "150", "500", "tags:aAlcdKNxytiqseR"), sent())
         assertEquals(1, server.requestCount)
         assertEquals(null, page.duration)
     }

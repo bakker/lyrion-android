@@ -10,6 +10,7 @@ package io.github.bakker.lyrion.app.data
 
 import android.content.Context
 import androidx.core.content.edit
+import io.github.bakker.lyrion.core.car.CarTab
 import io.github.bakker.lyrion.core.model.ServerConfig
 import io.github.bakker.lyrion.core.quality.StreamQuality
 import io.github.bakker.lyrion.core.rpc.VirtualLibraries
@@ -184,7 +185,37 @@ class SettingsStore(context: Context) {
         get() = prefs.getString(KEY_LIBRARY, null) ?: VirtualLibraries.ALL
         set(value) = prefs.edit { putString(KEY_LIBRARY, value) }
 
+    /** Android Auto: the order of the tabs ([CarTab]). */
+    var carTabs: List<CarTab>
+        get() = CarTab.parse(prefs.getString(KEY_CAR_TABS, null))
+        set(value) = prefs.edit { putString(KEY_CAR_TABS, CarTab.serialize(value)) }
+
+    /** Android Auto: choosing an album plays it at once instead of opening its tracks. */
+    var carAlbumPlays: Boolean
+        get() = prefs.getBoolean(KEY_CAR_ALBUM_PLAYS, false)
+        set(value) = prefs.edit { putBoolean(KEY_CAR_ALBUM_PLAYS, value) }
+
+    /** Android Auto: list the albums that were never played. */
+    var carUnplayed: Boolean
+        get() = prefs.getBoolean(KEY_CAR_UNPLAYED, true)
+        set(value) = prefs.edit { putBoolean(KEY_CAR_UNPLAYED, value) }
+
+    /** Android Auto: list the albums of the Rediscover Releases plugin. */
+    var carRediscover: Boolean
+        get() = prefs.getBoolean(KEY_CAR_REDISCOVER, false)
+        set(value) = prefs.edit { putBoolean(KEY_CAR_REDISCOVER, value) }
+
+    /** Android Auto: ignore the "play" some cars send by themselves just after connecting. */
+    var carIgnoreConnectPlay: Boolean
+        get() = prefs.getBoolean(KEY_CAR_IGNORE_PLAY, false)
+        set(value) = prefs.edit { putBoolean(KEY_CAR_IGNORE_PLAY, value) }
+
     private companion object {
+        const val KEY_CAR_TABS = "car_tabs"
+        const val KEY_CAR_ALBUM_PLAYS = "car_album_plays"
+        const val KEY_CAR_UNPLAYED = "car_unplayed"
+        const val KEY_CAR_REDISCOVER = "car_rediscover"
+        const val KEY_CAR_IGNORE_PLAY = "car_ignore_connect_play"
         const val KEY_LIBRARY = "virtual_library"
         const val KEY_PINNED_HOME = "pinned_home"
         const val KEY_ADV_SEARCH_SECTIONS = "advanced_search_sections"

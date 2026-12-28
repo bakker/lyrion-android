@@ -366,6 +366,16 @@ class ScreenshotTest {
 
     @Test fun trackInfo() = shot("track-info") { TrackInfoContent(playing.copy(screen = Screen.TrackInfo), Ui, greenCover) }
 
+    @Test fun carSettings() = shot("car-settings") {
+        androidx.compose.material3.Surface {
+            androidx.compose.foundation.layout.Column { CarSettings(playing.copy(localPlayerEnabled = true)) }
+        }
+    }
+
+    @Test fun carTabOrder() = shot("car-tab-order") {
+        TabOrderDialog(io.github.bakker.lyrion.core.car.CarTab.entries, {}, {})
+    }
+
     @Test fun downloads() = shot("downloads") {
         LibraryContent(offlinePlaying.copy(screen = Screen.Library, libraryStack = listOf(LibraryView.Downloads), libraryItems = OfflineUi.collections(catalog)), Ui, greenCover)
     }

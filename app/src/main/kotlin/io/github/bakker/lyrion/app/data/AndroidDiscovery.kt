@@ -18,6 +18,9 @@ import io.github.bakker.lyrion.core.discovery.DiscoveredServer
 import io.github.bakker.lyrion.core.discovery.ServerDiscovery
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.SocketException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -33,6 +36,9 @@ import kotlinx.coroutines.coroutineScope
  * Local networks: the socket is bound to that network and sends to its subnet broadcast address
  * (for example 192.168.1.255) as well as 255.255.255.255, so the home LAN is found even when the
  * default-route send is refused.
+ *
+ * The phone's own hotspot: Android doesn't list it as a network, so it is found among the network
+ * interfaces. As lms-material's Android app 0.11.0 does, the devices on it are also asked one by one.
  */
 class AndroidDiscovery(private val context: Context) {
     suspend fun discover(): List<DiscoveredServer> {
@@ -56,8 +62,19 @@ class AndroidDiscovery(private val context: Context) {
                         ).discover()
                     }
                 }
+                val viaHotspot = hotspots(networks.flatMap { it.second }.toSet()).map { (address, targets) ->
+                    async {
+                        ServerDiscovery(
+                            targets = targets,
+                            configureSocket = { it.bind(InetSocketAddress(address, 0)) },
+                            onSendError = { _, _ -> }, // one line per silent address is no help
+                            onSetupError = { e -> AppLog.w(TAG, "Could not search the hotspot: ${e.message}") },
+                            bound = false,
+                        ).discover()
+                    }
+                }
                 // Local answers first: at home the LAN address beats the VPN address of the same server.
-                (viaLocal + viaDefault).awaitAll()
+                (viaLocal + viaHotspot + viaDefault).awaitAll()
             }
             val found = linkedMapOf<String, DiscoveredServer>()
             results.flatten().forEach { found.putIfAbsent(it.uuid ?: "${it.host}:${it.httpPort}", it) }
@@ -84,6 +101,22 @@ class AndroidDiscovery(private val context: Context) {
             }
             network to (subnetBroadcasts + InetAddress.getByName("255.255.255.255")).distinct()
         }
+    }
+
+    /** The phone's address on each network it runs itself, with the addresses to ask there. */
+    private fun hotspots(covered: Set<InetAddress>): List<Pair<Inet4Address, List<InetAddress>>> = try {
+        NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+            .filter { it.isUp && !it.isLoopback && !it.isPointToPoint }
+            .flatMap { it.interfaceAddresses }
+            .mapNotNull { a ->
+                val address = a.address as? Inet4Address ?: return@mapNotNull null
+                val broadcast = a.broadcast ?: return@mapNotNull null
+                if (!address.isSiteLocalAddress || broadcast in covered) return@mapNotNull null
+                address to (listOf(broadcast) + ServerDiscovery.subnetHosts(address, a.networkPrefixLength.toInt()))
+            }
+    } catch (e: SocketException) {
+        AppLog.w(TAG, "Could not list the network interfaces: ${e.message}")
+        emptyList()
     }
 
     private fun logSendError(target: InetAddress, e: java.io.IOException) {
