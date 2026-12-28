@@ -35,6 +35,8 @@ data class Track(
     /** Library ids of the artist and album, for the info page (tags s and e). */
     val artistId: String? = null,
     val albumId: String? = null,
+    /** 0 (unrated) to 100, 20 per star (tag R). */
+    val rating: Int = 0,
 )
 
 /** Snapshot of one player's state. */

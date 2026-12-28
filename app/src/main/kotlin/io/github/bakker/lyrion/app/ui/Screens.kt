@@ -476,24 +476,6 @@ fun SettingsScreen(
                 trailingContent = { Switch(checked = state.localPlayerEnabled, onCheckedChange = changeLocalPlayer) },
             )
             ListItem(
-                headlineContent = { Text("Switch on and off with Android Auto") },
-                supportingContent = {
-                    Text(
-                        "In the car, the phone's player switches on in Lyrion and picks up where it stopped. When " +
-                            "you leave, it switches off, so it doesn't play on through the phone. Players it is " +
-                            "synced with keep playing, unless LMS is set to switch them off with the group. Turn " +
-                            "this off if you keep listening on headphones after a drive.",
-                    )
-                },
-                trailingContent = {
-                    Switch(
-                        checked = state.powerOffOnCarDisconnect,
-                        onCheckedChange = vm::setPowerOffOnCarDisconnect,
-                        enabled = state.localPlayerEnabled,
-                    )
-                },
-            )
-            ListItem(
                 headlineContent = { Text("Media quality") },
                 supportingContent = { Text(state.mediaQualitySummary()) },
                 modifier = Modifier.clickable(onClick = vm::openMediaQuality),
@@ -508,6 +490,16 @@ fun SettingsScreen(
             }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             DownloadSettings(state, vm)
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            CarSettings(
+                state,
+                onPower = vm::setPowerOffOnCarDisconnect,
+                onTabs = vm::setCarTabs,
+                onAlbumPlays = vm::setCarAlbumPlays,
+                onUnplayed = vm::setCarUnplayed,
+                onRediscover = vm::setCarRediscover,
+                onIgnoreConnectPlay = vm::setCarIgnoreConnectPlay,
+            )
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Text(
                 "Phone calls",

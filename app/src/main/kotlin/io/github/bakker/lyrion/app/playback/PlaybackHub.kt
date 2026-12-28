@@ -27,4 +27,15 @@ class PlaybackHub {
      * session, notification and Android Auto then follow it instead of an LMS player.
      */
     val offline = MutableStateFlow(false)
+
+    /** True while the phone is connected to a car, and since when (elapsedRealtime). */
+    val carConnected = MutableStateFlow(false)
+    @Volatile
+    var carConnectedAt: Long? = null
+
+    /** Raised when the chosen virtual library changed, in the app or in Android Auto. */
+    val libraryChanges = MutableStateFlow(0)
+
+    /** Raised when an Android Auto setting changed what its library shows. */
+    val carSettingsChanges = MutableStateFlow(0)
 }
