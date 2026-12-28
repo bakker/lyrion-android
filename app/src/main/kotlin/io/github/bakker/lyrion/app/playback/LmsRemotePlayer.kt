@@ -36,6 +36,7 @@ import io.github.bakker.lyrion.core.rpc.seek
 import io.github.bakker.lyrion.core.rpc.setMuted
 import io.github.bakker.lyrion.core.rpc.setVolume
 import java.io.IOException
+import io.github.bakker.lyrion.core.ui.adjustVolume
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -62,6 +63,8 @@ class LmsRemotePlayer(
     private val playMediaId: suspend (String) -> Unit,
     /** The artwork provider's authority, for now-playing covers that Android Auto can load. */
     private val artworkAuthority: String,
+    /** How much a volume key changes the volume (Interface settings, "Volume step"). */
+    private val volumeStep: () -> Int,
 ) : SimpleBasePlayer(Looper.getMainLooper()) {
 
     private var client: LmsClient? = null
@@ -318,10 +321,10 @@ class LmsRemotePlayer(
         send { setVolume(it, deviceVolume) }
 
     override fun handleIncreaseDeviceVolume(flags: Int): ListenableFuture<*> =
-        send { setVolume(it, (status?.volume ?: 0) + VOLUME_STEP) }
+        send { setVolume(it, adjustVolume(status?.volume ?: 0, up = true, volumeStep())) }
 
     override fun handleDecreaseDeviceVolume(flags: Int): ListenableFuture<*> =
-        send { setVolume(it, (status?.volume ?: 0) - VOLUME_STEP) }
+        send { setVolume(it, adjustVolume(status?.volume ?: 0, up = false, volumeStep())) }
 
     override fun handleSetDeviceMuted(muted: Boolean, flags: Int): ListenableFuture<*> =
         send { setMuted(it, muted) }
@@ -347,7 +350,6 @@ class LmsRemotePlayer(
 
     private companion object {
         const val TAG = "RemotePlayer"
-        const val VOLUME_STEP = 5
         const val CHOSEN_PLAY_MS = 1_000L
         /** Already played queue entries kept at the top of the published queue. */
         const val PLAYED_SHOWN = 1

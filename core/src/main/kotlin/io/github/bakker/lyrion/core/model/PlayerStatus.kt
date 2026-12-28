@@ -37,6 +37,10 @@ data class Track(
     val albumId: String? = null,
     /** 0 (unrated) to 100, 20 per star (tag R). */
     val rating: Int = 0,
+    /** Bitrate, sample size and rate, and format in one line, as lms-material shows them. */
+    val techInfo: String? = null,
+    /** "by X", or who performed, conducted and composed it when it is classical. */
+    val credits: String? = null,
 )
 
 /** Snapshot of one player's state. */

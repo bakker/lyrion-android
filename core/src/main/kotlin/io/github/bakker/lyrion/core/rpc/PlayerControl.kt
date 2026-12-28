@@ -27,7 +27,7 @@ import kotlinx.serialization.json.contentOrNull
  * K artwork_url, N remote title, x remote flag, y year, t track number, i disc, q disc count,
  * s artist id, e album id, R rating.
  */
-internal const val STATUS_TAGS = "tags:aAlcdKNxytiqseR"
+internal const val STATUS_TAGS = "tags:aAlcdKNxytiqseR" + TrackText.TAGS
 
 suspend fun LmsClient.playerStatus(playerId: String): PlayerStatus =
     PlayerControl.parseStatus(playerId, request(playerId, "status", "-", 1, STATUS_TAGS))
@@ -152,6 +152,8 @@ object PlayerControl {
             artistId = t.str("artist_id")?.substringBefore(',')?.takeIf { it.isNotBlank() },
             albumId = t.str("album_id")?.takeIf { it.isNotBlank() },
             rating = t.num("rating")?.toInt()?.coerceIn(0, 100) ?: 0,
+            techInfo = TrackText.techInfo(t),
+            credits = TrackText.credits(t),
         )
     }
 

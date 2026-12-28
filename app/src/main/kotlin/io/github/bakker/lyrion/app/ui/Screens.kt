@@ -49,7 +49,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -105,7 +104,7 @@ fun SetupScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            AppTopBar(
                 title = { Text("Connect to Lyrion") },
                 navigationIcon = {
                     if (state.setupCancelable) TextButton(onClick = vm::cancelChangeServer) { Text("Back") }
@@ -231,7 +230,7 @@ fun PlayersScreen(state: UiState, vm: MainViewModel) {
     val status = state.status
     Scaffold(
         topBar = {
-            TopAppBar(
+            AppTopBar(
                 title = {
                     Column {
                         Text(state.server?.name ?: state.server?.host ?: "Lyrion")
@@ -329,7 +328,7 @@ fun BugReportScreen(state: UiState, vm: MainViewModel) {
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            AppTopBar(
                 title = { Text("Report a bug") },
                 navigationIcon = { TextButton(onClick = vm::closeBugReport) { Text("Back") } },
             )
@@ -422,7 +421,7 @@ fun SettingsScreen(
 ) {
     Scaffold(
         topBar = {
-            TopAppBar(
+            AppTopBar(
                 title = { Text("Application") },
                 navigationIcon = { TextButton(onClick = vm::closeSettings) { Text("Back") } },
             )
@@ -543,36 +542,6 @@ fun SettingsScreen(
             DeveloperSection(state, vm)
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             VersionRow(vm)
-        }
-    }
-}
-
-/** Interface settings: how the app looks, as lms-material's Interface page. */
-@Composable
-fun InterfaceSettingsScreen(state: UiState, vm: MainViewModel) {
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Interface") },
-                navigationIcon = { TextButton(onClick = vm::closeSettings) { Text("Back") } },
-            )
-        },
-    ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())) {
-            Text(
-                "Appearance",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            )
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                ListItem(
-                    headlineContent = { Text("Use wallpaper colours") },
-                    supportingContent = { Text("Take the app's colours from your wallpaper instead of Lyrion's green.") },
-                    trailingContent = {
-                        Switch(checked = state.wallpaperColours, onCheckedChange = vm::setWallpaperColours)
-                    },
-                )
-            }
         }
     }
 }

@@ -42,6 +42,10 @@ data class LibraryItem(
     val sortKey: String? = null,
     /** An album's release type (tag W), e.g. "ALBUM", "EP", "SINGLE". */
     val releaseType: String? = null,
+    /** For a track: the album with its year, and the lines [TrackText] makes. */
+    val album: String? = null,
+    val techInfo: String? = null,
+    val credits: String? = null,
 ) {
     /** lms-material's badge for this album; [groupDiscs] is LMS's "group discs" preference ([LmsClient.groupDiscs]). */
     fun grouping(groupDiscs: Boolean): AlbumGrouping =
@@ -79,6 +83,9 @@ enum class AlbumGrouping {
 
 /** What lms-material asks for per album: q disc count, 2 group count, E external (service) id. */
 internal const val ALBUM_TAGS = "tags:alyjq2E"
+
+/** What a track in a list is shown with. */
+internal const val TRACK_TAGS = "tags:aAdtcJEly" + TrackText.TAGS
 
 data class LibraryPage(val items: List<LibraryItem>, val total: Int)
 
@@ -162,7 +169,7 @@ suspend fun LmsClient.workAlbums(work: LibraryItem): LibraryPage {
 }
 
 suspend fun LmsClient.albumTracks(albumId: String): LibraryPage =
-    Library.parseTracks(request(null, "titles", 0, 1000, "album_id:$albumId", "sort:tracknum", "tags:adtcJ"))
+    Library.parseTracks(request(null, "titles", 0, 1000, "album_id:$albumId", "sort:tracknum", TRACK_TAGS))
 
 /** Saved playlists, as lms-material's My Music > Playlists. */
 suspend fun LmsClient.playlists(): LibraryPage =
@@ -170,7 +177,7 @@ suspend fun LmsClient.playlists(): LibraryPage =
 
 /** The tracks of a saved playlist, in order. */
 suspend fun LmsClient.playlistTracks(playlistId: String): LibraryPage =
-    Library.parseTracks(request(null, "playlists", "tracks", 0, 5000, "playlist_id:$playlistId", "tags:adtcJE"), "playlisttracks_loop")
+    Library.parseTracks(request(null, "playlists", "tracks", 0, 5000, "playlist_id:$playlistId", TRACK_TAGS), "playlisttracks_loop")
 
 /**
  * LMS's "group discs" preference: only then are a multi-disc album's discs one album, and only
@@ -290,6 +297,9 @@ object Library {
                 duration = t.str("duration")?.toDoubleOrNull(),
                 trackNumber = t.str("tracknum")?.toIntOrNull(),
                 service = service(t.str("extid")),
+                album = TrackText.album(t),
+                techInfo = TrackText.techInfo(t),
+                credits = TrackText.credits(t),
             )
         },
         total = r.int("count") ?: 0,
@@ -330,6 +340,9 @@ object Library {
                 t.str("track") ?: "?",
                 subtitle = listOfNotNull(t.str("artist"), t.str("album")).joinToString(" · ").ifBlank { null },
                 artworkId = t.str("coverid") ?: t.str("track_id"),
+                album = TrackText.album(t),
+                techInfo = TrackText.techInfo(t),
+                credits = TrackText.credits(t),
             )
         },
     )

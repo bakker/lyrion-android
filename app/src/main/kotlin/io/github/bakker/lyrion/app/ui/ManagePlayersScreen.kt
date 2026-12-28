@@ -37,7 +37,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -84,7 +83,7 @@ fun ManagePlayersScreen(state: UiState, ui: PlayerManagerUi) {
     var sleepAll by remember { mutableStateOf(false) }
     Scaffold(
         topBar = {
-            TopAppBar(
+            AppTopBar(
                 title = { Text("Manage players") },
                 navigationIcon = { IconButton(onClick = ui::closePage) { Icon(PlayerIcons.ArrowBack, contentDescription = "Go back") } },
                 actions = {

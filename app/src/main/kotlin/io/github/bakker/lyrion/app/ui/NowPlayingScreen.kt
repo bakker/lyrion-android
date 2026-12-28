@@ -15,7 +15,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -28,6 +30,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -40,12 +43,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -60,6 +65,9 @@ import androidx.compose.ui.unit.sp
 import io.github.bakker.lyrion.core.model.PlayMode
 import io.github.bakker.lyrion.core.model.PlayerStatus
 import io.github.bakker.lyrion.core.model.ShuffleMode
+import io.github.bakker.lyrion.core.ui.InterfaceSettings
+import io.github.bakker.lyrion.core.ui.adjustVolume
+import kotlin.math.abs
 import kotlinx.coroutines.delay
 
 @Composable
@@ -73,14 +81,18 @@ fun NowPlayingScreen(state: UiState, vm: MainViewModel) {
 fun NowPlayingContent(state: UiState, ui: PlayerUi, cover: CoverArt?, preview: ShellPreview = ShellPreview.None) {
     val status = state.playerStatus
     val track = status?.currentTrack
-    PlayerShell(state, ui, cover, bottomBar = { PlayerTabs(PlayerTab.Playing, ui) }, preview = preview) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+    val settings = LocalInterface.current
+    val volume = rememberVolumeSwipe(state, ui, settings)
+    PlayerShell(state, ui, cover, bottomBar = { PlayerTabs(PlayerTab.Playing, ui) }, backdrop = Backdrop.Playing, preview = preview) {
+        BoxWithConstraints(Modifier.fillMaxSize().then(volume.modifier)) {
+            val rated = settings.showRating && track != null && !track.isRemote && (track.duration ?: 0.0) > 0 && !state.isOffline
             // The cover takes what the text, progress and buttons leave, and never more than the width.
-            val side = minOf(maxWidth - 16.dp, maxHeight - 260.dp).coerceAtLeast(120.dp)
+            val side = minOf(maxWidth - 16.dp, maxHeight - if (rated) 292.dp else 260.dp).coerceAtLeast(120.dp)
+            val corners = coverShape(6.dp)
             Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Spacer(Modifier.height(8.dp))
                 Box(
-                    Modifier.size(side).shadow(10.dp, RoundedCornerShape(6.dp)).clip(RoundedCornerShape(6.dp))
+                    Modifier.size(side).shadow(10.dp, corners).clip(corners)
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -94,11 +106,13 @@ fun NowPlayingContent(state: UiState, ui: PlayerUi, cover: CoverArt?, preview: S
                             modifier = Modifier.size(side / 3),
                         )
                     }
+                    if (status != null) CoverControls(state, status, ui, settings)
                 }
                 Spacer(Modifier.weight(1f))
                 Column(Modifier.padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        track?.title ?: if (status == null) "Loading…" else "Nothing playing",
+                        track?.let { t -> listOfNotNull(trackNumberLabel(t)?.takeIf { settings.nowPlayingTrackNumber }, t.title).joinToString(" • ") }
+                            ?: if (status == null) "Loading…" else "Nothing playing",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                         textAlign = TextAlign.Center,
@@ -106,9 +120,10 @@ fun NowPlayingContent(state: UiState, ui: PlayerUi, cover: CoverArt?, preview: S
                         overflow = TextOverflow.Ellipsis,
                     )
                     val artists = listOfNotNull(track?.artist, track?.albumArtist?.takeIf { it != track.artist })
-                    if (artists.isNotEmpty()) {
+                    val credits = track?.credits?.takeIf { settings.nowPlayingContext }
+                    if (credits != null || artists.isNotEmpty()) {
                         Text(
-                            artists.joinToString(" • "),
+                            credits ?: artists.joinToString(" • "),
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
@@ -119,7 +134,7 @@ fun NowPlayingContent(state: UiState, ui: PlayerUi, cover: CoverArt?, preview: S
                     }
                     track?.album?.let { album ->
                         Text(
-                            album + (track.year?.let { " ($it)" } ?: ""),
+                            (if (settings.nowPlayingContext) "from " else "") + album + (track.year?.let { " ($it)" } ?: ""),
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
@@ -128,16 +143,20 @@ fun NowPlayingContent(state: UiState, ui: PlayerUi, cover: CoverArt?, preview: S
                             modifier = Modifier.padding(top = 2.dp),
                         )
                     }
+                    if (rated && track != null) RatingStars(track.rating, enabled = state.canRate, onRate = ui::rateTrack)
                 }
                 Spacer(Modifier.weight(1f))
                 state.error?.let {
                     Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
                 }
                 val queueIndex = status?.queueIndex
+                val place = if (status != null && status.queueLength > 0 && queueIndex != null) "${queueIndex + 1} of ${status.queueLength}" else null
                 Text(
-                    if (status != null && status.queueLength > 0 && queueIndex != null) "${queueIndex + 1} of ${status.queueLength}" else "",
+                    listOfNotNull(track?.techInfo?.takeIf { settings.techInfo }, place).joinToString(" • "),
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 if (status != null) {
                     val duration = status.duration ?: track?.duration
@@ -148,6 +167,153 @@ fun NowPlayingContent(state: UiState, ui: PlayerUi, cover: CoverArt?, preview: S
                 }
                 Spacer(Modifier.height(4.dp))
             }
+            volume.shown?.let { shown ->
+                Text(
+                    "$shown%",
+                    style = MaterialTheme.typography.displayLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.align(Alignment.Center)
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 24.dp, vertical = 12.dp),
+                )
+            }
+        }
+    }
+}
+
+/** "Swipe to change volume": [shown] is the new volume while the finger is down. */
+private class VolumeSwipe(val shown: Int?, val modifier: Modifier)
+
+/** lms-material's swipe up and down over the page: one volume step per 25 dp, sent when the finger lifts. */
+@Composable
+private fun rememberVolumeSwipe(state: UiState, ui: PlayerUi, settings: InterfaceSettings): VolumeSwipe {
+    var shown by remember { mutableStateOf<Int?>(null) }
+    val status = state.playerStatus
+    if (!settings.swipeVolume || status == null || status.volumeFixed || state.isOffline) return VolumeSwipe(null, Modifier)
+    val volume by rememberUpdatedState(status.volume)
+    val playerId = status.playerId
+    val step = settings.volumeStep
+    return VolumeSwipe(
+        shown,
+        Modifier.pointerInput(playerId, step) {
+            val perStep = 25.dp.toPx()
+            var moved = 0f
+            var start = 0
+            detectVerticalDragGestures(
+                onDragStart = { moved = 0f; start = volume; shown = volume },
+                onDragCancel = { shown = null },
+                onDragEnd = {
+                    shown?.let { if (it != start) ui.setPlayerVolume(playerId, it) }
+                    shown = null
+                },
+            ) { change, amount ->
+                change.consume()
+                moved += amount
+                var v = start
+                repeat((abs(moved) / perStep).toInt()) { v = adjustVolume(v, up = moved < 0, step) }
+                shown = v
+            }
+        },
+    )
+}
+
+/**
+ * On the cover, as lms-material's phone page: a swipe left or right changes the track ("Swipe to
+ * change track"), and a tap shows buttons to skip back and forward within it for three seconds.
+ */
+@Composable
+private fun CoverControls(state: UiState, status: PlayerStatus, ui: PlayerUi, settings: InterfaceSettings) {
+    var shownAt by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(shownAt) {
+        if (shownAt != 0L) {
+            delay(3_000)
+            shownAt = 0L
+        }
+    }
+    val swipe = if (!settings.swipeTrack) Modifier else {
+        Modifier.pointerInput(Unit) {
+            var moved = 0f
+            detectHorizontalDragGestures(
+                onDragStart = { moved = 0f },
+                onDragEnd = { if (abs(moved) > 60.dp.toPx()) if (moved < 0) ui.skipNext() else ui.skipPrevious() },
+            ) { change, amount -> change.consume(); moved += amount }
+        }
+    }
+    Box(
+        Modifier.fillMaxSize().then(swipe).pointerInput(Unit) {
+            detectTapGestures { shownAt = if (shownAt == 0L) SystemClock.elapsedRealtime() else 0L }
+        },
+    ) {
+        if (shownAt != 0L) SkipButtons(state, status, ui, settings) { shownAt = SystemClock.elapsedRealtime() }
+    }
+}
+
+/** lms-material's rewind and fast-forward buttons over the cover, by the seconds chosen in Interface settings. */
+@Composable
+internal fun SkipButtons(state: UiState, status: PlayerStatus, ui: PlayerUi, settings: InterfaceSettings, onUsed: () -> Unit) {
+    val duration = status.duration ?: status.currentTrack?.duration
+    val position = livePosition(status, state.statusAt, duration)
+    val back = settings.skipBack
+    val forward = settings.skipForward
+    Row(
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SkipButton(rewindIcon(back), "Skip back $back seconds", enabled = position >= back) { onUsed(); ui.seekTo(position - back) }
+        SkipButton(forwardIcon(forward), "Skip forward $forward seconds", enabled = duration != null && position + forward < duration) {
+            onUsed()
+            ui.seekTo(position + forward)
+        }
+    }
+}
+
+@Composable
+private fun SkipButton(icon: ImageVector, description: String, enabled: Boolean, onClick: () -> Unit) {
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.size(64.dp).background(Color.Black.copy(alpha = 0.5f), CircleShape),
+    ) {
+        Icon(icon, contentDescription = description, tint = Color.White.copy(alpha = if (enabled) 1f else 0.4f), modifier = Modifier.size(36.dp))
+    }
+}
+
+private fun rewindIcon(seconds: Int): ImageVector = when (seconds) {
+    5 -> LmsIcons.Rewind5
+    15 -> LmsIcons.Rewind15
+    30 -> LmsIcons.Rewind30
+    else -> LmsIcons.Rewind10
+}
+
+private fun forwardIcon(seconds: Int): ImageVector = when (seconds) {
+    5 -> LmsIcons.FastForward5
+    10 -> LmsIcons.FastForward10
+    15 -> LmsIcons.FastForward15
+    else -> LmsIcons.FastForward30
+}
+
+/**
+ * lms-material's rating: five stars, halves included. A tap sets the rating, and on the first star
+ * of a one-star track takes it away; [enabled] only when the server can store ratings.
+ */
+@Composable
+private fun RatingStars(rating: Int, enabled: Boolean, onRate: (Int) -> Unit) {
+    val halves = Math.round(rating / 10f)
+    Row(Modifier.padding(top = 4.dp).semantics { contentDescription = "Rating: ${halves / 2f} of 5 stars" }) {
+        (1..5).forEach { star ->
+            Icon(
+                when {
+                    halves >= star * 2 -> LmsIcons.Star
+                    halves == star * 2 - 1 -> LmsIcons.StarHalf
+                    else -> LmsIcons.StarBorder
+                },
+                contentDescription = if (enabled) "Rate $star" else null,
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.clip(CircleShape)
+                    .clickable(enabled = enabled) { onRate(if (star == 1 && halves in 1..2) 0 else star) }
+                    .padding(horizontal = 6.dp, vertical = 2.dp).size(24.dp),
+            )
         }
     }
 }
