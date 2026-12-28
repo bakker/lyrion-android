@@ -214,7 +214,10 @@ def layers(el, inherited, out):
         out.append((f"M{cx - rx:g},{cy:g}a{rx:g},{ry:g} 0 1,0 {2 * rx:g},0a{rx:g},{ry:g} 0 1,0 {-2 * rx:g},0z", s))
     elif t == "rect":
         if s.get("fill") != "none":
-            raise SystemExit(f"unsupported filled rect in {el.attrib}")
+            if "rx" in el.attrib or "ry" in el.attrib:
+                raise SystemExit(f"unsupported rounded rect in {el.attrib}")
+            x, y, w, h = (float(el.attrib.get(k, 0)) for k in ("x", "y", "width", "height"))
+            out.append((f"M{x:g},{y:g}h{w:g}v{h:g}h{-w:g}z", s))
     elif t in ("svg", "g"):
         for child in el:
             layers(child, s, out)
