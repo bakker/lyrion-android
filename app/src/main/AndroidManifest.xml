@@ -43,6 +43,18 @@
             </intent-filter>
         </activity>
 
+        <!-- Voice: Android Auto and the assistant offer "play ... on LyrAMP" only to apps with an activity for it. -->
+        <activity
+            android:name=".playback.PlayFromSearchActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name=".playback.PlaybackService"
             android:exported="true"

@@ -110,6 +110,7 @@ import io.github.bakker.lyrion.core.rpc.albumTracks
 import io.github.bakker.lyrion.core.rpc.albums
 import io.github.bakker.lyrion.core.rpc.browse
 import io.github.bakker.lyrion.core.rpc.workAlbums
+import io.github.bakker.lyrion.core.rpc.playFrom
 import io.github.bakker.lyrion.core.rpc.queueItem
 import io.github.bakker.lyrion.core.rpc.search
 import io.github.bakker.lyrion.core.rpc.clearQueue
@@ -1896,7 +1897,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         loadLibrary(view)
     }
 
-    /** Opens an artist, album or work; plays a track. */
+    /** Opens an artist, album or work; plays a track, and what follows it in an album or playlist. */
     override fun libraryTap(item: LibraryItem) {
         val view = state.value.libraryStack.lastOrNull()
         when {
@@ -1913,7 +1914,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
             item.kind == LibraryKind.Work -> libraryOpen(LibraryView.WorkAlbums(item))
             item.kind == LibraryKind.Album -> libraryOpen(LibraryView.Tracks(item))
             item.kind == LibraryKind.Playlist -> libraryOpen(LibraryView.PlaylistTracks(item))
+            // In an album or playlist, the rest follows the chosen track, as in Android Auto.
+            view is LibraryView.Tracks && playsOnServer -> playFrom(view.album, item)
+            view is LibraryView.PlaylistTracks && playsOnServer -> playFrom(view.playlist, item)
             else -> queueLibraryItem(item, QueueAction.Play)
+        }
+    }
+
+    private val playsOnServer get() = client != null && !state.value.isOffline
+
+    /** lms-material's "Play release starting at track": the album or playlist [list], from [track] on. */
+    private fun playFrom(list: LibraryItem, track: LibraryItem) {
+        val index = state.value.libraryItems.orEmpty().indexOfFirst { it === track }
+        if (index < 0) return queueLibraryItem(track, QueueAction.Play)
+        val lms = client ?: return
+        val id = state.value.selectedPlayerId ?: return
+        viewModelScope.launch {
+            try {
+                lms.playFrom(id, list, index, track.id)
+                _state.update { it.copy(libraryMessage = "Playing ${list.title} from ${track.title}") }
+                fetchStatus(id)
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Playing from a track failed", e)
+                _state.update { it.copy(libraryMessage = "Could not do that: ${e.message}") }
+            }
         }
     }
 
