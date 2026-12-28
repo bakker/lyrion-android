@@ -218,6 +218,10 @@ def layers(el, inherited, out):
                 raise SystemExit(f"unsupported rounded rect in {el.attrib}")
             x, y, w, h = (float(el.attrib.get(k, 0)) for k in ("x", "y", "width", "height"))
             out.append((f"M{x:g},{y:g}h{w:g}v{h:g}h{-w:g}z", s))
+    elif t == "polygon":
+        points = el.attrib["points"].replace(",", " ").split()
+        pairs = [f"{x},{y}" for x, y in zip(points[::2], points[1::2])]
+        out.append(("M" + "L".join(pairs) + "z", s))
     elif t in ("svg", "g"):
         for child in el:
             layers(child, s, out)

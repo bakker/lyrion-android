@@ -186,6 +186,14 @@ object LmsIcons {
         p("m12 2a10 10 0 0 0-10 10 10 10 0 0 0 10 10 10 10 0 0 0 10-10 10 10 0 0 0-10-10m0 2c4.41 0 8 3.59 8 8s-3.59 8-8 8-8-3.59-8-8 3.59-8 8-8m-4 4v8l5-4m1-4v8h2v-8"),
     )
 
+    /** Material Icons playlist_play */
+    val PlaylistPlay = icon("PlaylistPlay", 24f, 24f,
+        p("M3,10h11v2h-11z"),
+        p("M3,6h11v2h-11z"),
+        p("M3,14h7v2h-7z"),
+        p("M16,13L16,21L22,17z"),
+    )
+
     /** Material Icons add_circle_outline */
     val AddCircleOutline = icon("AddCircleOutline", 24f, 24f,
         p("M13 7h-2v4H7v2h4v4h2v-4h4v-2h-4V7zm-1-5C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"),
