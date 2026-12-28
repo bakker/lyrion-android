@@ -100,7 +100,7 @@ class CarLibrary(
                     .setSubtitle(c.subtitle ?: if (single) catalog.tracks[c.id]?.artist else "${catalog.playable(c).size} tracks")
                     .setArtist(c.subtitle)
                     .setIsBrowsable(!single)
-                    .setIsPlayable(true)
+                    .setIsPlayable(single)
                     .setMediaType(
                         when (c.kind) {
                             OfflineKind.Playlist -> MediaMetadata.MEDIA_TYPE_PLAYLIST
@@ -158,12 +158,12 @@ class CarLibrary(
             FAVORITE_FOLDER -> lms.favorites(rest).map(::favorite)
             FAVORITE_ARTIST -> lms.search(rest.substringAfter(':')).artists.let { found ->
                 val name = VoiceSearch.plain(rest.substringAfter(':'))
-                val artist = found.firstOrNull { VoiceSearch.plain(it.title) == name } ?: return emptyList()
+                val artist = found.firstOrNull { VoiceSearch.plain(it.title) == name } ?: return notFound(rest)
                 artistAlbums(lms, artist.id)
             }
             FAVORITE_ALBUM -> lms.search(rest.substringAfter(':')).albums.let { found ->
                 val name = VoiceSearch.plain(rest.substringAfter(':'))
-                val album = found.firstOrNull { VoiceSearch.plain(it.title) == name } ?: return emptyList()
+                val album = found.firstOrNull { VoiceSearch.plain(it.title) == name } ?: return notFound(rest)
                 albumTracks(lms, album.id)
             }
             PLAYERS -> players(lms)
@@ -309,11 +309,15 @@ class CarLibrary(
         return when {
             f.isFolder -> folder("$FAVORITE_FOLDER:${f.id}", f.name, R.drawable.ic_car_folder_favorite, art = art)
             // Artists and albums open like everywhere else; looked up only then.
-            f.artistName != null -> folder("$FAVORITE_ARTIST:${f.id}:${f.artistName}", f.name, R.drawable.ic_car_artist, grid = true, art = art, playable = true)
-            f.albumName != null -> folder("$FAVORITE_ALBUM:${f.id}:${f.albumName}", f.name, R.drawable.ic_car_release, art = art, playable = true)
+            f.artistName != null -> folder("$FAVORITE_ARTIST:${f.id}:${f.artistName}", f.name, R.drawable.ic_car_artist, grid = true, art = art)
+            f.albumName != null -> folder("$FAVORITE_ALBUM:${f.id}:${f.albumName}", f.name, R.drawable.ic_car_release, art = art)
             else -> action("$FAVORITE:${f.id}", f.name, R.drawable.ic_car_favorite, art = art)
         }
     }
+
+    /** A favorite artist or album that isn't in the library can still be played as a favorite. */
+    private fun notFound(favorite: String) =
+        listOf(action("$FAVORITE:${favorite.substringBefore(':')}", "Play ${favorite.substringAfter(':')}", R.drawable.ic_car_play))
 
     suspend fun search(lms: LmsClient, query: String): List<MediaItem> {
         val r = lms.search(query)
@@ -421,9 +425,9 @@ class CarLibrary(
             .setTitle(item.title)
             .setSubtitle(item.subtitle)
             .setArtist(item.subtitle)
-            // Tracks play; everything else opens and can also be played as a whole.
+            // Never both: Android Auto plays an item that is both, so what is in it can't be reached.
             .setIsBrowsable(opens)
-            .setIsPlayable(true)
+            .setIsPlayable(!opens)
             .setMediaType(
                 when (item.kind) {
                     LibraryKind.Album -> MediaMetadata.MEDIA_TYPE_ALBUM
@@ -456,7 +460,6 @@ class CarLibrary(
         group: String? = null,
         subtitle: String? = null,
         art: Uri? = null,
-        playable: Boolean = false,
     ): MediaItem = MediaItem.Builder()
         .setMediaId(id)
         .setMediaMetadata(
@@ -465,7 +468,7 @@ class CarLibrary(
                 .setSubtitle(subtitle)
                 .setArtworkUri(art ?: icon?.let(::drawable))
                 .setIsBrowsable(true)
-                .setIsPlayable(playable)
+                .setIsPlayable(false)
                 .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
                 .setExtras(extras(grid, group))
                 .build(),

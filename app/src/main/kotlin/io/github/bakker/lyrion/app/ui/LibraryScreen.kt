@@ -765,7 +765,7 @@ private fun ItemList(state: UiState, ui: PlayerUi, view: LibraryView) {
             }
         }
         if (items.isEmpty()) item { Text("Nothing here.", Modifier.padding(16.dp)) }
-        libraryRows(items, ui, inAlbum = view is LibraryView.Tracks)
+        libraryRows(items, ui, list = header?.first)
     }
 }
 
@@ -800,16 +800,18 @@ private fun LazyListScope.section(name: String, items: List<LibraryItem>, ui: Pl
     libraryRows(items, ui)
 }
 
-private fun LazyListScope.libraryRows(items: List<LibraryItem>, ui: PlayerUi, inAlbum: Boolean = false) {
-    items(items, key = { "${it.kind}-${it.id}" }) { item -> LibraryRow(item, ui, inAlbum) }
+/** [list] is the album or playlist these are the tracks of, if they are. */
+private fun LazyListScope.libraryRows(items: List<LibraryItem>, ui: PlayerUi, list: LibraryItem? = null) {
+    items(items, key = { "${it.kind}-${it.id}" }) { item -> LibraryRow(item, ui, list) }
 }
 
 @Composable
-private fun LibraryRow(item: LibraryItem, ui: PlayerUi, inAlbum: Boolean) {
+private fun LibraryRow(item: LibraryItem, ui: PlayerUi, list: LibraryItem?) {
+    var menu by remember { mutableStateOf(false) }
     val settings = LocalInterface.current
     val prefix = item.trackNumber?.let { "$it. " }.orEmpty()
     // "Show artist context, etc.": "by Artist from Album"; inside an album its name goes without saying.
-    val context = listOfNotNull(item.credits, item.album?.takeIf { !inAlbum }?.let { "from $it" }).joinToString(" ").ifEmpty { null }
+    val context = listOfNotNull(item.credits, item.album?.takeIf { list?.kind != LibraryKind.Album }?.let { "from $it" }).joinToString(" ").ifEmpty { null }
         ?.takeIf { settings.browseContext }
     val lines = listOfNotNull(context ?: item.subtitle, item.techInfo?.takeIf { settings.browseTechInfo })
     val supporting: (@Composable () -> Unit)? = if (lines.isNotEmpty()) {
@@ -842,21 +844,43 @@ private fun LibraryRow(item: LibraryItem, ui: PlayerUi, inAlbum: Boolean) {
                     DownloadButton(item, ui)
                 }
                 if (item.kind == LibraryKind.Track || item.kind == LibraryKind.Album) {
-                    var menu by remember { mutableStateOf(false) }
                     Box {
                         IconButton(onClick = { menu = true }, modifier = Modifier.size(width = 32.dp, height = 48.dp)) {
                             Icon(PlayerIcons.MoreVert, contentDescription = "Actions for ${item.title}", modifier = Modifier.size(20.dp))
                         }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            AddToPlaylistMenuItem(item, ui) { menu = false }
+                            if (item.kind == LibraryKind.Track) {
+                                TrackMenuItems(item, list, ui) { menu = false }
+                            } else {
+                                AddToPlaylistMenuItem(item, ui) { menu = false }
+                            }
                         }
                     }
                 }
             }
         },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.clickable { ui.libraryTap(item) },
+        // As lms-material: a tapped track asks what to do with it, anything else opens.
+        modifier = Modifier.clickable { if (item.kind == LibraryKind.Track) menu = true else ui.libraryTap(item) },
     )
+}
+
+/** lms-material's menu of a track, in its order; [list] is the album or playlist it was opened from. */
+@Composable
+internal fun TrackMenuItems(track: LibraryItem, list: LibraryItem?, ui: PlayerUi, close: () -> Unit) {
+    @Composable
+    fun entry(text: String, icon: ImageVector, action: () -> Unit) = DropdownMenuItem(
+        text = { Text(text) },
+        leadingIcon = { Icon(icon, contentDescription = null) },
+        onClick = { close(); action() },
+    )
+    entry("Play now", LmsIcons.PlayCircleOutline) { ui.queueLibraryItem(track, QueueAction.Play) }
+    if (list?.kind == LibraryKind.Album) entry("Play release starting at track", LmsIcons.Album) { ui.playFrom(list, track) }
+    entry("Play next", LmsIcons.PlayNext) { ui.queueLibraryItem(track, QueueAction.PlayNext) }
+    if (list?.kind == LibraryKind.Playlist) entry("Play starting at track", LmsIcons.PlaylistPlay) { ui.playFrom(list, track) }
+    entry("Append to queue", LmsIcons.AddCircleOutline) { ui.queueLibraryItem(track, QueueAction.Add) }
+    HorizontalDivider()
+    AddToPlaylistMenuItem(track, ui, close)
 }
 
 @Composable

@@ -119,6 +119,7 @@ import io.github.bakker.lyrion.core.rpc.albumTracks
 import io.github.bakker.lyrion.core.rpc.albums
 import io.github.bakker.lyrion.core.rpc.browse
 import io.github.bakker.lyrion.core.rpc.workAlbums
+import io.github.bakker.lyrion.core.rpc.playFrom
 import io.github.bakker.lyrion.core.rpc.queueItem
 import io.github.bakker.lyrion.core.rpc.search
 import io.github.bakker.lyrion.core.rpc.clearQueue
@@ -2015,9 +2016,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
                 val kind = item.offlineKind() ?: return
                 libraryOpen(LibraryView.Downloaded(kind, item))
             }
-            // On the offline player (or without the server), a downloaded track plays on the phone.
-            view is LibraryView.Downloaded && item.kind == LibraryKind.Track && (state.value.isOffline || client == null) ->
-                playDownloaded(view, item)
             item.kind == LibraryKind.Artist -> libraryOpen(LibraryView.Albums(item.id, item.title, artistFilters(view)))
             item.kind == LibraryKind.Genre -> libraryOpen(LibraryView.MyMusic("genre_id:${item.id}", item.title))
             item.kind == LibraryKind.Year -> libraryOpen(LibraryView.MyMusic("year:${item.id}", item.title))
@@ -2028,20 +2026,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         }
     }
 
+    override fun playFrom(list: LibraryItem, track: LibraryItem) {
+        val lms = client
+        if (state.value.isOffline || lms == null) {
+            if (!playDownloaded(list, track)) queueLibraryItem(track, QueueAction.Play)
+            return
+        }
+        val id = state.value.selectedPlayerId ?: return
+        val shown = state.value.libraryItems.orEmpty().indexOfFirst { it === track }
+        val onPhoneOnly = state.value.libraryStack.lastOrNull() is LibraryView.Downloaded
+        viewModelScope.launch {
+            try {
+                // The downloaded part of a playlist can miss tracks that count on the server.
+                val index = if (onPhoneOnly && list.kind == LibraryKind.Playlist) {
+                    lms.playlistTracks(list.id).items.indexOfFirst { it.id == track.id }
+                } else {
+                    shown
+                }
+                if (index < 0) {
+                    queueLibraryItem(track, QueueAction.Play)
+                    return@launch
+                }
+                lms.playFrom(id, list, index, track.id)
+                _state.update { it.copy(libraryMessage = "Playing ${list.title} from ${track.title}") }
+                fetchStatus(id)
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Playing from a track failed", e)
+                _state.update { it.copy(libraryMessage = "Could not do that: ${e.message}") }
+            }
+        }
+    }
+
     /** An artist opened from a list inside a genre or a role keeps that filter for its albums, as lms-material. */
     private fun artistFilters(view: LibraryView?): List<String> =
         (view as? LibraryView.Query)?.query?.params.orEmpty().filter { p ->
             p.startsWith("genre_id:") || p.startsWith("year:") || p.startsWith("role_id:")
         }
 
-    /** A track tapped in a downloaded playlist or album: the whole list plays offline, from that track. */
-    private fun playDownloaded(view: LibraryView.Downloaded, track: LibraryItem) {
+    /** A downloaded playlist or album plays offline from [track] on; false when it isn't on the phone. */
+    private fun playDownloaded(list: LibraryItem, track: LibraryItem): Boolean {
         val c = app.offline.catalog.value
-        val collection = c.collection(view.kind, view.item.id) ?: return
+        val collection = list.offlineKind()?.let { c.collection(it, list.id) } ?: return false
         val tracks = c.playable(collection)
+        val start = tracks.indexOfFirst { it.id == track.id }
+        if (start < 0) return false
         if (!state.value.isOffline) openOffline()
-        app.offlinePlayer.play(tracks, tracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0))
+        app.offlinePlayer.play(tracks, start)
         _state.update { it.copy(libraryMessage = "Playing ${track.title} on this phone") }
+        return true
     }
 
     override fun queueLibraryItem(item: LibraryItem, action: QueueAction) {

@@ -59,6 +59,11 @@ ICONS = {
     "LocalLibrary": ("icon", "maps/local_library"),
     "UpdatedMusic": ("svg", "updated-music"),
     "Album": ("icon", "av/album"),
+    # A track's menu (js/actions.js)
+    "PlayCircleOutline": ("icon", "av/play_circle_outline"),
+    "PlayNext": ("svg", "playnext"),
+    "PlaylistPlay": ("icon", "av/playlist_play"),
+    "AddCircleOutline": ("icon", "content/add_circle_outline"),
     "ReleaseEp": ("svg", "release-ep"),
     "ReleaseSingle": ("svg", "release-single"),
     "ReleaseLive": ("svg", "release-live"),
@@ -229,7 +234,14 @@ def layers(el, inherited, out):
         out.append((f"M{cx - rx:g},{cy:g}a{rx:g},{ry:g} 0 1,0 {2 * rx:g},0a{rx:g},{ry:g} 0 1,0 {-2 * rx:g},0z", s))
     elif t == "rect":
         if s.get("fill") != "none":
-            raise SystemExit(f"unsupported filled rect in {el.attrib}")
+            if "rx" in el.attrib or "ry" in el.attrib:
+                raise SystemExit(f"unsupported rounded rect in {el.attrib}")
+            x, y, w, h = (float(el.attrib.get(k, 0)) for k in ("x", "y", "width", "height"))
+            out.append((f"M{x:g},{y:g}h{w:g}v{h:g}h{-w:g}z", s))
+    elif t == "polygon":
+        points = el.attrib["points"].replace(",", " ").split()
+        pairs = [f"{x},{y}" for x, y in zip(points[::2], points[1::2])]
+        out.append(("M" + "L".join(pairs) + "z", s))
     elif t in ("svg", "g"):
         for child in el:
             layers(child, s, out)

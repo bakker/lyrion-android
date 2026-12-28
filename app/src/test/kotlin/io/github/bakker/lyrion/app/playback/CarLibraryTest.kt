@@ -10,6 +10,9 @@
 package io.github.bakker.lyrion.app.playback
 
 import android.app.Application
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import io.github.bakker.lyrion.app.R
@@ -92,6 +95,24 @@ class CarLibraryTest {
         assertEquals(0, (library.parse(rows[0].mediaId) as PlayRequest.From).index)
     }
 
+    /** Android Auto plays an item that is both browsable and playable, and never opens it. */
+    @Test
+    fun albumsOpenUnlessTheyShouldPlayAtOnce() {
+        answers["sort:new"] = """{"count":1,"albums_loop":[{"id":7,"album":"Dummy"}]}"""
+        fun flags() = open("cat:NewMusic").single().mediaMetadata.let { it.isBrowsable to it.isPlayable }
+        assertEquals(true to false, flags())
+        settings.carAlbumPlays = true
+        assertEquals(false to true, flags())
+    }
+
+    /** Without such an activity Android Auto doesn't offer the app for spoken requests. */
+    @Test
+    fun takesSpokenRequests() {
+        val intent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).setPackage(context.packageName)
+        val found = context.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        assertEquals(listOf(PlayFromSearchActivity::class.java.name), found.map { it.activityInfo.name })
+    }
+
     @Test
     fun longListsGoByLetter() {
         val albums = (1..200).joinToString(",") { """{"id":$it,"album":"Album $it","textkey":"${if (it <= 150) "A" else "B"}LBUM"}""" }
@@ -119,7 +140,11 @@ class CarLibraryTest {
         val (folder, artist, radio) = open(CarLibrary.FAVORITES)
         assertEquals(false, folder.mediaMetadata.isPlayable)
         assertEquals(true, artist.mediaMetadata.isBrowsable)
-        assertEquals(PlayRequest.PlayFavorite("1"), library.parse(artist.mediaId))
+        assertEquals(false, artist.mediaMetadata.isPlayable)
+        // Not in the library: it can still be played.
+        val fallback = open(artist.mediaId).single()
+        assertEquals("Play Pink Floyd", fallback.title)
+        assertEquals(PlayRequest.PlayFavorite("1"), library.parse(fallback.mediaId))
         assertEquals(PlayRequest.PlayFavorite("2"), library.parse(radio.mediaId))
     }
 
