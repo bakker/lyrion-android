@@ -59,6 +59,11 @@ ICONS = {
     "LocalLibrary": ("icon", "maps/local_library"),
     "UpdatedMusic": ("svg", "updated-music"),
     "Album": ("icon", "av/album"),
+    # A track's menu (js/actions.js)
+    "PlayCircleOutline": ("icon", "av/play_circle_outline"),
+    "PlayNext": ("svg", "playnext"),
+    "PlaylistPlay": ("icon", "av/playlist_play"),
+    "AddCircleOutline": ("icon", "content/add_circle_outline"),
     "ReleaseEp": ("svg", "release-ep"),
     "ReleaseSingle": ("svg", "release-single"),
     "ReleaseLive": ("svg", "release-live"),

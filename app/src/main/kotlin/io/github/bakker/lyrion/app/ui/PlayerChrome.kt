@@ -179,6 +179,9 @@ interface PlayerUi {
     fun libraryTap(item: LibraryItem)
     fun queueLibraryItem(item: LibraryItem, action: QueueAction)
 
+    /** Plays the album or playlist [list] from [track] on. */
+    fun playFrom(list: LibraryItem, track: LibraryItem) = Unit
+
     /** Radio, Favorites, Apps and the lists below them (LMS's SlimBrowse menus). */
     fun browseTap(item: SbItem, term: String? = null) = Unit
     fun browseRun(item: SbItem, verb: SbVerb) = Unit

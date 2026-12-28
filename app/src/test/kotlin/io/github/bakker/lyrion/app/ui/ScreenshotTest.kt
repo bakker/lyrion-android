@@ -16,6 +16,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
@@ -391,6 +392,24 @@ class ScreenshotTest {
             Ui,
             greenCover,
         )
+    }
+
+    /** The menu of a tapped track (Robolectric captures no menu windows), as in an album. */
+    @Test fun trackMenu() = shot("track-menu") {
+        androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.padding(24.dp)) {
+            androidx.compose.material3.Surface(
+                shape = androidx.compose.material3.MaterialTheme.shapes.extraSmall,
+                color = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainer,
+            ) {
+                androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.width(300.dp)) {
+                    TrackMenuItems(
+                        LibraryItem(LibraryKind.Track, "1", "Mysterons"),
+                        LibraryItem(LibraryKind.Album, "2", "Dummy"),
+                        Ui,
+                    ) {}
+                }
+            }
+        }
     }
 
     @Test fun nowPlayingOffline() = shot("now-playing-offline") { NowPlayingContent(offlinePlaying, Ui, greenCover) }

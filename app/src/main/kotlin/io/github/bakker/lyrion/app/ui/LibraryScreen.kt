@@ -738,7 +738,7 @@ private fun ItemList(state: UiState, ui: PlayerUi, view: LibraryView) {
             }
         }
         if (items.isEmpty()) item { Text("Nothing here.", Modifier.padding(16.dp)) }
-        libraryRows(items, ui)
+        libraryRows(items, ui, list = header?.first)
     }
 }
 
@@ -773,12 +773,14 @@ private fun LazyListScope.section(name: String, items: List<LibraryItem>, ui: Pl
     libraryRows(items, ui)
 }
 
-private fun LazyListScope.libraryRows(items: List<LibraryItem>, ui: PlayerUi) {
-    items(items, key = { "${it.kind}-${it.id}" }) { item -> LibraryRow(item, ui) }
+/** [list] is the album or playlist these are the tracks of, if they are. */
+private fun LazyListScope.libraryRows(items: List<LibraryItem>, ui: PlayerUi, list: LibraryItem? = null) {
+    items(items, key = { "${it.kind}-${it.id}" }) { item -> LibraryRow(item, ui, list) }
 }
 
 @Composable
-private fun LibraryRow(item: LibraryItem, ui: PlayerUi) {
+private fun LibraryRow(item: LibraryItem, ui: PlayerUi, list: LibraryItem?) {
+    var menu by remember { mutableStateOf(false) }
     val prefix = item.trackNumber?.let { "$it. " }.orEmpty()
     val subtitle = item.subtitle
     val supporting: (@Composable () -> Unit)? = if (subtitle != null) {
@@ -810,21 +812,43 @@ private fun LibraryRow(item: LibraryItem, ui: PlayerUi) {
                     DownloadButton(item, ui)
                 }
                 if (item.kind == LibraryKind.Track || item.kind == LibraryKind.Album) {
-                    var menu by remember { mutableStateOf(false) }
                     Box {
                         IconButton(onClick = { menu = true }, modifier = Modifier.size(width = 32.dp, height = 48.dp)) {
                             Icon(PlayerIcons.MoreVert, contentDescription = "Actions for ${item.title}", modifier = Modifier.size(20.dp))
                         }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            AddToPlaylistMenuItem(item, ui) { menu = false }
+                            if (item.kind == LibraryKind.Track) {
+                                TrackMenuItems(item, list, ui) { menu = false }
+                            } else {
+                                AddToPlaylistMenuItem(item, ui) { menu = false }
+                            }
                         }
                     }
                 }
             }
         },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.clickable { ui.libraryTap(item) },
+        // As lms-material: a tapped track asks what to do with it, anything else opens.
+        modifier = Modifier.clickable { if (item.kind == LibraryKind.Track) menu = true else ui.libraryTap(item) },
     )
+}
+
+/** lms-material's menu of a track, in its order; [list] is the album or playlist it was opened from. */
+@Composable
+internal fun TrackMenuItems(track: LibraryItem, list: LibraryItem?, ui: PlayerUi, close: () -> Unit) {
+    @Composable
+    fun entry(text: String, icon: ImageVector, action: () -> Unit) = DropdownMenuItem(
+        text = { Text(text) },
+        leadingIcon = { Icon(icon, contentDescription = null) },
+        onClick = { close(); action() },
+    )
+    entry("Play now", LmsIcons.PlayCircleOutline) { ui.queueLibraryItem(track, QueueAction.Play) }
+    if (list?.kind == LibraryKind.Album) entry("Play release starting at track", LmsIcons.Album) { ui.playFrom(list, track) }
+    entry("Play next", LmsIcons.PlayNext) { ui.queueLibraryItem(track, QueueAction.PlayNext) }
+    if (list?.kind == LibraryKind.Playlist) entry("Play starting at track", LmsIcons.PlaylistPlay) { ui.playFrom(list, track) }
+    entry("Append to queue", LmsIcons.AddCircleOutline) { ui.queueLibraryItem(track, QueueAction.Add) }
+    HorizontalDivider()
+    AddToPlaylistMenuItem(track, ui, close)
 }
 
 @Composable
