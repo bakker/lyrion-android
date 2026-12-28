@@ -13,7 +13,6 @@ package io.github.bakker.lyrion.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -71,6 +70,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -85,6 +85,8 @@ import io.github.bakker.lyrion.core.rpc.LibraryItem
 import io.github.bakker.lyrion.core.rpc.LibraryKind
 import io.github.bakker.lyrion.core.rpc.QueueAction
 import io.github.bakker.lyrion.core.rpc.TopMenu
+import io.github.bakker.lyrion.core.ui.HomeButton
+import io.github.bakker.lyrion.core.ui.HomeItem
 
 @Composable
 fun LibraryScreen(state: UiState, vm: MainViewModel) {
@@ -92,28 +94,32 @@ fun LibraryScreen(state: UiState, vm: MainViewModel) {
     LibraryContent(state, vm, cover)
 }
 
-/** Browse: lms-material's Home (New Music, Explore) and the pages below it, with the mini player. */
-@Composable
-fun LibraryContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
-    val view = state.libraryStack.lastOrNull() ?: LibraryView.Home
-    val title = when (view) {
+private val LibraryView.heading: String
+    get() = when (this) {
         LibraryView.Home -> "Home"
-        is LibraryView.MyMusic -> view.filterTitle ?: "My Music"
-        is LibraryView.Query -> view.title
-        is LibraryView.Category -> view.category.title
-        is LibraryView.Albums -> view.artistName ?: "Albums"
-        is LibraryView.WorkAlbums -> view.work.title
-        is LibraryView.Tracks -> view.album.title
-        is LibraryView.Search -> "\"${view.term}\""
+        is LibraryView.MyMusic -> filterTitle ?: "My Music"
+        is LibraryView.Query -> title
+        is LibraryView.Category -> category.title
+        is LibraryView.Albums -> artistName ?: "Albums"
+        is LibraryView.WorkAlbums -> work.title
+        is LibraryView.Tracks -> album.title
+        is LibraryView.Search -> "\"$term\""
         LibraryView.Playlists -> "Playlists"
-        is LibraryView.PlaylistTracks -> view.playlist.title
+        is LibraryView.PlaylistTracks -> playlist.title
         LibraryView.Downloads -> "On this phone"
-        is LibraryView.Downloaded -> view.item.title
-        is LibraryView.Menu -> view.title
+        is LibraryView.Downloaded -> item.title
+        is LibraryView.Menu -> title
         LibraryView.Extras -> "Extras"
         LibraryView.RandomMixes -> "Random Mix"
         is LibraryView.AdvancedSearchResults -> "Advanced search results"
     }
+
+/** Browse: lms-material's Home (New Music, Explore) and the pages below it, with the mini player. */
+@Composable
+fun LibraryContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
+    val view = state.libraryStack.lastOrNull() ?: LibraryView.Home
+    val settings = LocalInterface.current
+    val wide = LocalConfiguration.current.screenWidthDp >= 600
     val home = state.libraryStack.firstOrNull() ?: LibraryView.Home
     var searching by rememberSaveable { mutableStateOf(false) }
     var savingLibrary by rememberSaveable { mutableStateOf(false) }
@@ -126,13 +132,23 @@ fun LibraryContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
         state,
         ui,
         cover,
-        bottomBar = { MiniPlayer(state, ui, cover, LmsIcons.QueueMusicOutline, "Queue", ui::openQueue) },
+        bottomBar = { BrowseBar(state, ui, cover, PlayerTab.Browse) },
+        backdrop = Backdrop.Browse,
     ) {
         SubToolbar(
-            title,
+            view.heading,
             subtitle = if (libraryPage) libraryName else null,
             onBack = if (state.libraryStack.size <= 1) null else ui::libraryBack,
+            onHome = { ui.libraryBackTo(1) },
+            // As lms-material: only from the second level down, where Back alone doesn't reach Home.
+            showHome = state.libraryStack.size > 2 &&
+                (settings.homeButton == HomeButton.Always || (settings.homeButton == HomeButton.WhenWide && wide)),
+            history = state.libraryStack.dropLast(1).mapIndexed { i, v -> v.heading to { ui.libraryBackTo(i + 1) } },
         ) {
+            // "Show search button" off: search moves from its floating button to the toolbar.
+            if (libraryPage && home == LibraryView.Home && !settings.browseSearch) {
+                IconButton(onClick = { searching = true }) { Icon(PlayerIcons.Search, contentDescription = "Search") }
+            }
             if (libraryPage && libraries.size > 1) {
                 IconButton(onClick = ui::openLibraryChooser) { Icon(LmsIcons.VirtualLibrary, contentDescription = "Change library") }
             }
@@ -162,7 +178,7 @@ fun LibraryContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
                 LibraryView.RandomMixes -> RandomMixList(state, ui)
                 else -> ItemList(state, ui, view)
             }
-            if ((view == LibraryView.Home || view == LibraryView.MyMusic()) && home == LibraryView.Home) {
+            if (libraryPage && home == LibraryView.Home && settings.browseSearch) {
                 FloatingActionButton(
                     onClick = { searching = true },
                     containerColor = LocalChrome.current.accent,
@@ -246,12 +262,13 @@ private fun LibraryHome(state: UiState, ui: PlayerUi) {
         // with), then the top level (My Music, Radio, Favorites, Apps, Extras), then the phone.
         var renaming by remember { mutableStateOf<Pin?>(null) }
         var unpinning by remember { mutableStateOf<Pin?>(null) }
+        val hidden = LocalInterface.current.hiddenHome
         val top = buildList<Triple<ImageVector, String, () -> Unit>> {
-            add(Triple(PlayerIcons.LibraryMusic, "My Music") { ui.libraryOpen(LibraryView.MyMusic()) })
-            TopMenu.entries.forEach { top ->
+            if (HomeItem.MyMusic !in hidden) add(Triple(PlayerIcons.LibraryMusic, "My Music") { ui.libraryOpen(LibraryView.MyMusic()) })
+            TopMenu.entries.filter { it.homeItem !in hidden }.forEach { top ->
                 add(Triple(top.icon, top.title) { ui.libraryOpen(LibraryView.Menu(top.title, top.command, top)) })
             }
-            add(Triple(LmsIcons.Extension, "Extras") { ui.libraryOpen(LibraryView.Extras) })
+            if (HomeItem.Extras !in hidden) add(Triple(LmsIcons.Extension, "Extras") { ui.libraryOpen(LibraryView.Extras) })
             if (state.offline.collections.isNotEmpty()) {
                 add(Triple(PlayerIcons.DownloadDone, "On this phone") { ui.libraryOpen(LibraryView.Downloads) })
             }
@@ -310,6 +327,13 @@ private fun LibraryHome(state: UiState, ui: PlayerUi) {
     }
 }
 
+private val TopMenu.homeItem: HomeItem
+    get() = when (this) {
+        TopMenu.Radio -> HomeItem.Radio
+        TopMenu.Favorites -> HomeItem.Favorites
+        TopMenu.Apps -> HomeItem.Apps
+    }
+
 @Composable
 private fun HomeSection(icon: ImageVector, title: String, action: @Composable () -> Unit = {}) {
     val accent = LocalChrome.current.accent
@@ -331,8 +355,8 @@ private fun HomeSection(icon: ImageVector, title: String, action: @Composable ()
 @Composable
 private fun AlbumCard(item: LibraryItem, ui: PlayerUi, groupDiscs: Boolean) {
     var menu by remember { mutableStateOf(false) }
-    Column(Modifier.width(144.dp).padding(6.dp).clip(MaterialTheme.shapes.small).clickable { ui.libraryTap(item) }) {
-        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+    Column(Modifier.width(144.dp).padding(6.dp).clip(coverShape()).clickable { ui.libraryTap(item) }) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(coverShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
             CoverImage(ui.coverUrl(item, 300), ui.artworkAuthHeader(), Modifier.fillMaxSize())
             CoverBadges(item, groupDiscs)
         }
@@ -390,7 +414,7 @@ private fun ExploreTile(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (image != null) {
-            Box(Modifier.size(72.dp).clip(MaterialTheme.shapes.small)) { CoverImage(image, authHeader, Modifier.fillMaxSize()) }
+            Box(Modifier.size(72.dp).clip(coverShape())) { CoverImage(image, authHeader, Modifier.fillMaxSize()) }
         } else {
             Icon(icon, contentDescription = null, modifier = Modifier.size(72.dp))
         }
@@ -424,19 +448,22 @@ private fun MyMusic(state: UiState, ui: PlayerUi, view: LibraryView.MyMusic) {
     }
     if (modes.isEmpty() && view.filter == null) return StandardMyMusic(ui)
     val filter = view.filter
-    val shown = if (filter == null) modes else modes.filter { it.fitsFilter(filter) }
+    val settings = LocalInterface.current
+    val shown = if (filter == null) modes.filter { it.id !in settings.disabledModes } else modes.filter { it.fitsFilter(filter) }
     // lms-material adds Random Mix to Other when LMS's Random Mix plugin is on (at its menu weight, 60).
     val randomMix = state.playerStatus?.randomPlay != null && filter == null
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        BrowseMode.Section.entries.forEach { section ->
-            val entries = shown.filter { it.section == section }.map { mode ->
+        // "Split into categories" off: one group, without headers.
+        val groups = if (settings.groupMyMusic) BrowseMode.Section.entries.map { listOf(it) } else listOf(BrowseMode.Section.entries.toList())
+        groups.forEach { sections ->
+            val entries = shown.filter { it.section in sections }.map { mode ->
                 MusicTile(mode.weight, mode.icon, mode.title, if (filter == null) Pins.mode(mode) else null) { ui.libraryOpen(mode.view(filter)) }
             }.toMutableList()
-            if (section == BrowseMode.Section.Other && randomMix) {
+            if (BrowseMode.Section.Other in sections && randomMix) {
                 entries += MusicTile(RANDOM_MIX_WEIGHT, LmsIcons.DiceMultiple, "Random Mix", Pins.randomMixes()) { ui.libraryOpen(LibraryView.RandomMixes) }
             }
             if (entries.isEmpty()) return@forEach
-            HomeSection(section.icon, section.title)
+            sections.singleOrNull()?.let { HomeSection(it.icon, it.title) }
             TileRows(entries.sortedWith(compareBy({ it.weight }, { it.title.lowercase() }))) { tile ->
                 val pin = tile.pin
                 ExploreTile(
@@ -459,7 +486,7 @@ private class MusicTile(val weight: Double, val icon: ImageVector, val title: St
 private const val RANDOM_MIX_WEIGHT = 60.0
 
 /** Opens a pinned entry the way its original opens: a list, an Extras page, or plays a station or mix. */
-private fun openPin(pin: Pin, ui: PlayerUi) {
+internal fun openPin(pin: Pin, ui: PlayerUi) {
     when (pin.kind) {
         Pin.Kind.Category -> BrowseCategory.entries.firstOrNull { it.name == pin.name }?.let { ui.libraryOpen(LibraryView.Category(it)) }
         Pin.Kind.Mode -> pin.mode?.let { ui.libraryOpen(it.view(null).retitled(pin.title)) }
@@ -479,7 +506,7 @@ private fun LibraryView.retitled(title: String): LibraryView = when (this) {
 }
 
 /** lms-material's icon for a pinned entry: its original's. */
-private fun pinIcon(pin: Pin): ImageVector = when (pin.kind) {
+internal fun pinIcon(pin: Pin): ImageVector = when (pin.kind) {
     Pin.Kind.Category -> BrowseCategory.entries.firstOrNull { it.name == pin.name }?.icon ?: LmsIcons.List
     Pin.Kind.Mode -> pin.mode?.icon ?: LmsIcons.List
     Pin.Kind.Menu -> LmsIcons.List
@@ -680,7 +707,7 @@ private fun AlbumGrid(state: UiState, ui: PlayerUi, view: LibraryView? = null) {
 
 @Composable
 private fun AlbumTile(item: LibraryItem, ui: PlayerUi, groupDiscs: Boolean) {
-    Column(Modifier.padding(6.dp).clip(MaterialTheme.shapes.small).clickable { ui.libraryTap(item) }) {
+    Column(Modifier.padding(6.dp).clip(coverShape()).clickable { ui.libraryTap(item) }) {
         Box {
             Cover(ui.coverUrl(item, 300), ui.artworkAuthHeader(), Modifier.fillMaxWidth().aspectRatio(1f))
             CoverBadges(item, groupDiscs)
@@ -738,7 +765,7 @@ private fun ItemList(state: UiState, ui: PlayerUi, view: LibraryView) {
             }
         }
         if (items.isEmpty()) item { Text("Nothing here.", Modifier.padding(16.dp)) }
-        libraryRows(items, ui)
+        libraryRows(items, ui, inAlbum = view is LibraryView.Tracks)
     }
 }
 
@@ -773,16 +800,21 @@ private fun LazyListScope.section(name: String, items: List<LibraryItem>, ui: Pl
     libraryRows(items, ui)
 }
 
-private fun LazyListScope.libraryRows(items: List<LibraryItem>, ui: PlayerUi) {
-    items(items, key = { "${it.kind}-${it.id}" }) { item -> LibraryRow(item, ui) }
+private fun LazyListScope.libraryRows(items: List<LibraryItem>, ui: PlayerUi, inAlbum: Boolean = false) {
+    items(items, key = { "${it.kind}-${it.id}" }) { item -> LibraryRow(item, ui, inAlbum) }
 }
 
 @Composable
-private fun LibraryRow(item: LibraryItem, ui: PlayerUi) {
+private fun LibraryRow(item: LibraryItem, ui: PlayerUi, inAlbum: Boolean) {
+    val settings = LocalInterface.current
     val prefix = item.trackNumber?.let { "$it. " }.orEmpty()
-    val subtitle = item.subtitle
-    val supporting: (@Composable () -> Unit)? = if (subtitle != null) {
-        { Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+    // "Show artist context, etc.": "by Artist from Album"; inside an album its name goes without saying.
+    val context = listOfNotNull(item.credits, item.album?.takeIf { !inAlbum }?.let { "from $it" }).joinToString(" ").ifEmpty { null }
+        ?.takeIf { settings.browseContext }
+    val lines = listOfNotNull(context ?: item.subtitle, item.techInfo?.takeIf { settings.browseTechInfo })
+    val supporting: (@Composable () -> Unit)? = if (lines.isNotEmpty()) {
+        // The added details are longer than what fits beside the row's buttons, so they may wrap.
+        { Column { lines.forEach { Text(it, maxLines = if (context != null || lines.size > 1) 2 else 1, overflow = TextOverflow.Ellipsis) } } }
     } else {
         null
     }
@@ -832,7 +864,7 @@ private fun Thumb(url: String?, authHeader: String?) = Cover(url, authHeader, Mo
 
 @Composable
 private fun Cover(url: String?, authHeader: String?, modifier: Modifier) {
-    Box(modifier.clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.surfaceVariant)) {
+    Box(modifier.clip(coverShape()).background(MaterialTheme.colorScheme.surfaceVariant)) {
         CoverImage(url, authHeader, Modifier.fillMaxSize())
     }
 }

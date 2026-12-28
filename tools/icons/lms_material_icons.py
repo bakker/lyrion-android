@@ -157,6 +157,26 @@ ICONS = {
     "VirtualLibrary": ("svg", "virtual-library"),
     "LibraryAdd": ("icon", "av/library_add"),
     "Delete": ("icon", "action/delete"),
+    # Home button and shortcut (js/browse-page.js, js/navdrawer.js)
+    "Home": ("icon", "action/home"),
+    # Now Playing: rating stars, and skipping within a track (js/nowplaying-page.js)
+    "Star": ("icon", "toggle/star"),
+    "StarHalf": ("icon", "toggle/star_half"),
+    "StarBorder": ("icon", "toggle/star_border"),
+    "Rewind5": ("svg", "rewind-5"),
+    "Rewind10": ("svg", "rewind-10"),
+    "Rewind15": ("svg", "rewind-15"),
+    "Rewind30": ("svg", "rewind-30"),
+    "FastForward5": ("svg", "fast-forward-5"),
+    "FastForward10": ("svg", "fast-forward-10"),
+    "FastForward15": ("svg", "fast-forward-15"),
+    "FastForward30": ("svg", "fast-forward-30"),
+    # Interface settings: browse modes, Save as default, Revert to default (js/ui-settings.js)
+    "Settings": ("icon", "action/settings"),
+    "SaveAlt": ("icon", "content/save_alt"),
+    "SettingsBackupRestore": ("icon", "action/settings_backup_restore"),
+    # Screensaver (js/screensaver.js)
+    "Alarm": ("icon", "action/alarm"),
 }
 
 NUM = r"-?(?:\d+\.?\d*|\.\d+)(?:e-?\d+)?"

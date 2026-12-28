@@ -32,6 +32,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -42,7 +43,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -67,6 +67,8 @@ import io.github.bakker.lyrion.core.rpc.setPlayerPref
 import io.github.bakker.lyrion.core.rpc.setSleep
 import io.github.bakker.lyrion.core.rpc.syncWith
 import io.github.bakker.lyrion.core.rpc.unsync
+import io.github.bakker.lyrion.core.ui.ColourUsage
+import io.github.bakker.lyrion.core.ui.ThemeColour
 import kotlin.math.roundToInt
 
 /** Player settings modelled on lms-material's: the everyday settings natively, the rest via LMS's pages. */
@@ -75,7 +77,7 @@ fun PlayerSettingsScreen(state: UiState, vm: MainViewModel) {
     val settings = state.playerSettings
     Scaffold(
         topBar = {
-            TopAppBar(
+            AppTopBar(
                 title = {
                     Text(
                         "Player settings · ${state.playerStatus?.playerName ?: settings?.name.orEmpty()}",
@@ -111,6 +113,11 @@ private fun SettingsContent(state: UiState, s: PlayerSettings, vm: MainViewModel
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Section("General")
         NameField(s.name) { name -> vm.changePlayerSetting("Renamed to $name") { renamePlayer(it, name) } }
+        // As lms-material: only when Interface settings ask for a color per player.
+        if (state.interfaceSettings.colourUsage == ColourUsage.PerPlayer) {
+            Text("Color", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 16.dp, top = 8.dp))
+            ColourGrid(ThemeColour.of(state.playerColours[state.selectedPlayerId]), vm::setPlayerColour)
+        }
 
         Section("Audio")
         ChoiceRow("On track change", PlayerSettingsKeys.TRANSITIONS, s.transitionType.toString()) { key ->
@@ -187,7 +194,7 @@ private fun minuteChoices(standard: List<Int>, current: Int): List<SettingChoice
     (standard + current).filter { it > 0 }.distinct().sorted().map { SettingChoice(it.toString(), "$it minutes") }
 
 @Composable
-private fun Section(title: String) {
+internal fun Section(title: String) {
     HorizontalDivider(Modifier.padding(top = 8.dp))
     Text(
         title,
@@ -216,13 +223,13 @@ private fun NameField(current: String, onSave: (String) -> Unit) {
 }
 
 @Composable
-private fun ChoiceRow(label: String, choices: List<SettingChoice>, selected: String, onSelect: (String) -> Unit) {
+internal fun ChoiceRow(label: String, choices: List<SettingChoice>, selected: String, onSelect: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         ListItem(
             headlineContent = { Text(label) },
             supportingContent = { Text(choices.firstOrNull { it.key == selected }?.label ?: selected.ifEmpty { "—" }) },
-            trailingContent = { Text("▾") },
+            trailingContent = { Icon(PlayerIcons.ArrowDropDown, contentDescription = null) },
             modifier = Modifier.clickable { open = true },
         )
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -240,11 +247,12 @@ private fun ChoiceRow(label: String, choices: List<SettingChoice>, selected: Str
 }
 
 @Composable
-private fun SwitchRow(title: String, description: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(title: String, description: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     ListItem(
         headlineContent = { Text(title) },
         supportingContent = { Text(description) },
         trailingContent = { Switch(checked = checked, onCheckedChange = onChange, enabled = enabled) },
+        modifier = Modifier.clickable(enabled = enabled) { onChange(!checked) },
     )
 }
 
@@ -369,7 +377,7 @@ private fun SleepRow(sleepSeconds: Int, onSet: (Int) -> Unit) {
         ListItem(
             headlineContent = { Text("Sleep") },
             supportingContent = { Text(current) },
-            trailingContent = { Text("▾") },
+            trailingContent = { Icon(PlayerIcons.ArrowDropDown, contentDescription = null) },
             modifier = Modifier.clickable { open = true },
         )
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {

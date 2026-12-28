@@ -37,7 +37,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -102,7 +101,7 @@ fun WebSettingsScreen(state: UiState, vm: MainViewModel) {
     BackHandler { leaveAsking(Leave.Back) }
     Scaffold(
         topBar = {
-            TopAppBar(
+            AppTopBar(
                 title = { Text(page.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { TextButton(onClick = { leaveAsking(Leave.Back) }) { Text("Back") } },
                 actions = { TextButton(onClick = { leaveAsking(Leave.Close) }) { Text("Done") } },

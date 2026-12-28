@@ -109,6 +109,9 @@ class LibraryCache(private val dir: File) {
                         i.groupCount?.let { put("gc", it) }
                         if (!i.contiguousGroups) put("cg", false)
                         if (i.ofWork) put("w", true)
+                        i.album?.let { put("al", it) }
+                        i.techInfo?.let { put("ti", it) }
+                        i.credits?.let { put("cr", it) }
                     },
                 )
             }
@@ -131,6 +134,9 @@ class LibraryCache(private val dir: File) {
                     groupCount = o.str("gc")?.toIntOrNull(),
                     contiguousGroups = o.str("cg") != "false",
                     ofWork = o.str("w") == "true",
+                    album = o.str("al"),
+                    techInfo = o.str("ti"),
+                    credits = o.str("cr"),
                 )
             }
 

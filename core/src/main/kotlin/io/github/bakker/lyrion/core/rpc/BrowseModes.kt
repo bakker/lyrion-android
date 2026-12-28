@@ -128,7 +128,7 @@ suspend fun LmsClient.query(query: LibraryQuery, count: Int = 5000): LibraryPage
         "years" -> Library.parseYears(request(null, "years", 0, count, *p.toTypedArray()))
         "playlists" -> Library.parsePlaylists(request(null, "playlists", 0, count, "tags:u", *p.toTypedArray()))
         "tracks" -> {
-            if (!has("tags")) extra += "tags:adtcJE"
+            if (!has("tags")) extra += TRACK_TAGS
             if (!has("sort")) extra += "sort:tracknum"
             Library.parseTracks(request(null, "titles", 0, count, *(p + extra).toTypedArray()))
         }

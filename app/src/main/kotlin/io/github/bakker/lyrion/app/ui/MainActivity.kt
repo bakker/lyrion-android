@@ -22,6 +22,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
@@ -64,8 +65,17 @@ class MainActivity : ComponentActivity() {
     /** Binding to the playback service while visible starts it and its media session. */
     private var controller: ListenableFuture<MediaController>? = null
 
+    /** Changes with every touch and key, for the screensaver. */
+    private val touched = mutableLongStateOf(0L)
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        touched.longValue++
+    }
+
     override fun onStart() {
         super.onStart()
+        touched.longValue++
         (application as LyrionApp).playback.appVisible.value = true
         viewModel.onVisibilityChanged(true)
         LocalPlaybackService.startIfEnabled(this)
@@ -100,7 +110,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null && LocalNetworkPermission.isMissing(this)) requestLocalNetwork()
         setContent {
             val state by viewModel.state.collectAsStateWithLifecycle()
-            LyrionTheme(wallpaperColours = state.wallpaperColours) {
+            LyrionTheme(state.interfaceSettings, state.wallpaperColours, state.playerColours[state.selectedPlayerId]) {
                 BackHandler(enabled = state.screen == Screen.BugReport) { viewModel.closeBugReport() }
                 // Back on Now Playing leaves the app, as in lms-material; the player stays selected.
                 BackHandler(enabled = state.screen == Screen.NowPlaying && state.selectedPlayerId == null) { viewModel.closePlayer() }
@@ -131,6 +141,7 @@ class MainActivity : ComponentActivity() {
                     Screen.ManagePlayers -> ManagePlayersScreen(state, viewModel)
                     Screen.Information -> InformationScreen(state, viewModel)
                 }
+                ScreensaverHost(state, viewModel, touched.longValue)
             }
         }
     }
