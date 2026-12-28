@@ -64,17 +64,16 @@ class CarLibrary(
     private val authority = "$packageName.artwork"
 
     /** How many tabs the car asked for. */
-    private var tabLimit = CarTab.MAX_TABS
+    var tabLimit = CarTab.MAX_TABS
 
     fun root(): MediaItem = folder(ROOT, "Lyrion")
 
     /**
      * The tabs. Without the server only the downloads are there. What gets no tab is in My Music.
      */
-    fun rootChildren(online: Boolean = true, hasDownloads: Boolean = false, limit: Int = tabLimit): List<MediaItem> {
-        tabLimit = limit
+    fun rootChildren(online: Boolean = true, hasDownloads: Boolean = false): List<MediaItem> {
         if (!online) return listOf(tab(CarTab.Downloads))
-        return CarTab.visible(settings.carTabs, hasDownloads, limit).map(::tab)
+        return CarTab.visible(settings.carTabs, hasDownloads, tabLimit).map { tab(it) }
     }
 
     private fun tab(tab: CarTab, group: String? = null, subtitle: String? = null): MediaItem = when (tab) {

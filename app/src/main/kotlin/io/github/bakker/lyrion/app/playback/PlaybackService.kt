@@ -140,6 +140,7 @@ class PlaybackService : MediaLibraryService() {
             )
             .build()
         addSession(session)
+        carButtons = CarButtons(scope, session, app.playback) { fetchStatus() }
         callMonitor = CallMonitor(this, ::onInCallChanged)
 
         scope.launch {
@@ -161,7 +162,6 @@ class PlaybackService : MediaLibraryService() {
                 }
             }
         }
-        carButtons = CarButtons(scope, session, app.playback) { fetchStatus() }
         scope.launch { app.playback.carConnected.collect { carButtons.update() } }
         // Another library, or other settings: what Android Auto has on screen is read again.
         scope.launch { app.playback.libraryChanges.drop(1).collect { carLibrary.forget(); refreshCarLists() } }
@@ -202,7 +202,7 @@ class PlaybackService : MediaLibraryService() {
         player.isPhonePlayer = newTarget != null &&
             newTarget.playerId.equals(SlimProtoCodec.playerId(app.settings.deviceId), ignoreCase = true)
         player.update(client, newTarget?.playerId, null)
-        if (::carButtons.isInitialized) carButtons.follow(client, newTarget?.playerId, null)
+        carButtons.follow(client, newTarget?.playerId, null)
     }
 
     /** Live updates for the target player; polls every few seconds while they are unavailable. */
@@ -486,8 +486,10 @@ class PlaybackService : MediaLibraryService() {
             session: MediaLibrarySession,
             browser: MediaSession.ControllerInfo,
             params: LibraryParams?,
-        ): ListenableFuture<LibraryResult<MediaItem>> =
-            Futures.immediateFuture(LibraryResult.ofItem(carLibrary.root(), params))
+        ): ListenableFuture<LibraryResult<MediaItem>> {
+            carLibrary.tabLimit = params?.extras?.getInt(ROOT_LIMIT, 0)?.takeIf { it > 0 } ?: CarTab.MAX_TABS
+            return Futures.immediateFuture(LibraryResult.ofItem(carLibrary.root(), params))
+        }
 
         override fun onGetChildren(
             session: MediaLibrarySession,
@@ -501,8 +503,7 @@ class PlaybackService : MediaLibraryService() {
             val hasDownloads = catalog.downloadedCount > 0
             if (parentId == CarLibrary.ROOT) {
                 val online = !hasDownloads || online()
-                val limit = params?.extras?.getInt(ROOT_LIMIT, 0)?.takeIf { it > 0 } ?: CarTab.MAX_TABS
-                return@library LibraryResult.ofItemList(carLibrary.rootChildren(online, hasDownloads, limit), params)
+                return@library LibraryResult.ofItemList(carLibrary.rootChildren(online, hasDownloads), params)
             }
             if (parentId == CarLibrary.DOWNLOADS) {
                 return@library LibraryResult.ofItemList(pageOf(carLibrary.downloads(catalog), page, pageSize), params)
