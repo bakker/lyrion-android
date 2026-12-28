@@ -813,7 +813,8 @@ private fun LibraryRow(item: LibraryItem, ui: PlayerUi, inAlbum: Boolean) {
         ?.takeIf { settings.browseContext }
     val lines = listOfNotNull(context ?: item.subtitle, item.techInfo?.takeIf { settings.browseTechInfo })
     val supporting: (@Composable () -> Unit)? = if (lines.isNotEmpty()) {
-        { Column { lines.forEach { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } } }
+        // The added details are longer than what fits beside the row's buttons, so they may wrap.
+        { Column { lines.forEach { Text(it, maxLines = if (context != null || lines.size > 1) 2 else 1, overflow = TextOverflow.Ellipsis) } } }
     } else {
         null
     }
