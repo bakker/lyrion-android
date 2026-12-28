@@ -24,7 +24,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -68,7 +67,7 @@ fun QueueContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
     var saving by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val chrome = LocalChrome.current
+    val settings = LocalInterface.current
 
     fun scrollToCurrent(animate: Boolean) {
         val loaded = page ?: return
@@ -76,15 +75,22 @@ fun QueueContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
         if (pos < 0) return
         scope.launch { if (animate) listState.animateScrollToItem((pos - 2).coerceAtLeast(0)) else listState.scrollToItem((pos - 2).coerceAtLeast(0)) }
     }
-    // Bring the current track into view when the queue first loads.
-    LaunchedEffect(page != null) { scrollToCurrent(animate = false) }
+    // "Auto-scroll to current track": into view when the queue first loads, and with every new track.
+    var scrolled by remember { mutableStateOf(false) }
+    LaunchedEffect(page?.currentIndex, page != null, settings.queueAutoScroll) {
+        if (page == null || !settings.queueAutoScroll) return@LaunchedEffect
+        scrollToCurrent(animate = scrolled)
+        scrolled = true
+    }
 
     PlayerShell(
         state,
         ui,
         cover,
-        bottomBar = { MiniPlayer(state, ui, cover, LmsIcons.LibraryMusicOutline, "Browse", ui::openLibrary) },
+        bottomBar = { BrowseBar(state, ui, cover, PlayerTab.Queue) },
+        backdrop = Backdrop.Queue,
     ) {
+        val chrome = LocalChrome.current
         val repeat = ui.repeatState(state)
         SubToolbar(
             title = when {
@@ -188,6 +194,13 @@ fun QueueContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
 private fun QueueRow(item: QueueItem, current: Boolean, last: Int, ui: PlayerUi, accent: androidx.compose.ui.graphics.Color, online: Boolean = true) {
     val track = item.track
     var menu by remember { mutableStateOf(false) }
+    val settings = LocalInterface.current
+    val context = settings.queueContext
+    val artists = track.credits?.takeIf { context }
+        ?: listOfNotNull(track.artist, track.albumArtist?.takeIf { it != track.artist }).joinToString(" • ")
+    val album = track.album?.let { (if (context) "from " else "") + it + (track.year?.let { y -> " ($y)" } ?: "") }
+    // Two lines ("Three lines for track view" off) put the album after the artist, beside a smaller cover.
+    val two = !settings.queueThreeLines
     Row(
         Modifier.fillMaxWidth()
             .background(if (current) accent.copy(alpha = 0.28f) else androidx.compose.ui.graphics.Color.Transparent)
@@ -195,21 +208,21 @@ private fun QueueRow(item: QueueItem, current: Boolean, last: Int, ui: PlayerUi,
             .padding(start = 4.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(76.dp).clip(RoundedCornerShape(3.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+        Box(Modifier.size(if (two) 52.dp else 76.dp).clip(coverShape(3.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
             CoverImage(ui.trackCoverUrl(track, 150), ui.artworkAuthHeader(), Modifier.fillMaxSize())
             if (current) {
                 Icon(
                     PlayerIcons.PlayCircle,
                     contentDescription = "Playing",
                     tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(22.dp)
+                    modifier = Modifier.align(Alignment.TopEnd).padding(if (two) 2.dp else 4.dp).size(if (two) 18.dp else 22.dp)
                         .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.6f), CircleShape),
                 )
             }
         }
         Column(Modifier.weight(1f).padding(start = 8.dp)) {
             Text(
-                listOfNotNull(trackNumberLabel(track), track.title).joinToString(" • "),
+                listOfNotNull(trackNumberLabel(track).takeIf { settings.queueTrackNumber }, track.title).joinToString(" • "),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = if (current) FontWeight.SemiBold else null,
                 maxLines = 1,
@@ -217,7 +230,7 @@ private fun QueueRow(item: QueueItem, current: Boolean, last: Int, ui: PlayerUi,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    listOfNotNull(track.artist, track.albumArtist?.takeIf { it != track.artist }).joinToString(" • "),
+                    if (two) listOfNotNull(artists.ifEmpty { null }, album).joinToString(if (context) " " else " • ") else artists,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -228,8 +241,8 @@ private fun QueueRow(item: QueueItem, current: Boolean, last: Int, ui: PlayerUi,
                     Text(formatTime(it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            Text(
-                (track.album ?: "") + (track.year?.let { " ($it)" } ?: ""),
+            if (!two) Text(
+                album.orEmpty(),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

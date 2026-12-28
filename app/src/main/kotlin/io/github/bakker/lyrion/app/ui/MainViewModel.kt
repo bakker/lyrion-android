@@ -10,6 +10,15 @@ package io.github.bakker.lyrion.app.ui
 
 import android.os.SystemClock
 import io.github.bakker.lyrion.core.car.CarTab
+import io.github.bakker.lyrion.core.car.canRate
+import io.github.bakker.lyrion.core.car.rate
+import io.github.bakker.lyrion.core.ui.InterfaceSettings
+import io.github.bakker.lyrion.core.ui.ThemeColour
+import io.github.bakker.lyrion.core.ui.interfaceDefaults
+import io.github.bakker.lyrion.core.ui.nextAlarm
+import io.github.bakker.lyrion.core.ui.playerColours
+import io.github.bakker.lyrion.core.ui.saveInterfaceDefaults
+import io.github.bakker.lyrion.core.ui.setPlayerColour
 import io.github.bakker.lyrion.core.quality.StreamQuality
 import io.github.bakker.lyrion.app.quality.MediaQualityStatus
 import io.github.bakker.lyrion.core.stream.NetworkProfile
@@ -284,6 +293,12 @@ data class UiState(
     val pauseOnCall: Boolean = false,
     val resumeAfterCall: Boolean = true,
     val wallpaperColours: Boolean = false,
+    /** Interface settings: how the app looks. The composables read them from [LocalInterface]. */
+    val interfaceSettings: InterfaceSettings = InterfaceSettings(),
+    /** The colour each player has in lms-material's player settings, for "Per player". */
+    val playerColours: Map<String, String> = emptyMap(),
+    /** The server can store ratings (Ratings Light plugin). */
+    val canRate: Boolean = false,
     val localPlayerEnabled: Boolean = false,
     val powerOffOnCarDisconnect: Boolean = true,
     /** Android Auto settings: tab order, what choosing an album does, extra lists, a car's own play. */
@@ -389,7 +404,7 @@ data class WebSettingsPage(
     val kind: String = if (isPlayer) "player" else "server",
 )
 
-class MainViewModel(application: Application) : AndroidViewModel(application), PlayerUi, PlayerManagerUi, InformationUi {
+class MainViewModel(application: Application) : AndroidViewModel(application), PlayerUi, PlayerManagerUi, InformationUi, InterfaceUi {
     private val app = application as LyrionApp
     private val _state = MutableStateFlow(
         UiState(
@@ -397,6 +412,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
             pauseOnCall = app.settings.pauseOnCall,
             resumeAfterCall = app.settings.resumeAfterCall,
             wallpaperColours = app.settings.wallpaperColours,
+            interfaceSettings = app.settings.interfaceSettings,
             localPlayerEnabled = app.settings.localPlayerEnabled,
             powerOffOnCarDisconnect = app.settings.powerOffOnCarDisconnect,
             carTabs = app.settings.carTabs,
@@ -687,6 +703,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
                 _state.update { it.copy(serverUnreachable = false) }
                 // Back in touch with the server: refresh downloaded playlists and finish downloads.
                 if (app.offline.catalog.value.collections.isNotEmpty()) app.offline.schedule()
+                launch { loadInterfaceExtras(lms) }
                 // Plays from the phone's downloads go into LMS's play counts.
                 launch { app.offline.sendPlays(lms) }
                 val current = state.value
@@ -977,10 +994,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
     override fun openApplicationSettings() = openSettings()
 
     override fun openInterfaceSettings() {
-        _state.update { it.copy(screen = Screen.InterfaceSettings) }
+        _state.update { it.copy(screen = Screen.InterfaceSettings, settingsMessage = null) }
     }
 
-    fun closeSettings() {
+    override fun closeSettings() {
         _state.update {
             it.copy(
                 screen = when {
@@ -1084,10 +1101,93 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         _state.update { it.copy(resumeAfterCall = enabled) }
     }
 
-    fun setWallpaperColours(enabled: Boolean) {
+    // --- Interface settings (lms-material's ui-settings.js) --------------------------------------
+
+    override fun setWallpaperColours(enabled: Boolean) {
         app.settings.wallpaperColours = enabled
         _state.update { it.copy(wallpaperColours = enabled) }
     }
+
+    override fun changeInterface(change: (InterfaceSettings) -> InterfaceSettings) {
+        val settings = change(state.value.interfaceSettings)
+        app.settings.interfaceSettings = settings
+        _state.update { it.copy(interfaceSettings = settings, settingsMessage = null) }
+    }
+
+    /** What some Interface settings need from the server: each player's colour, and whether it stores ratings. */
+    private suspend fun loadInterfaceExtras(lms: LmsClient) {
+        runCatching { lms.playerColours() }.onSuccess { c -> _state.update { it.copy(playerColours = c) } }
+        val rates = runCatching { lms.canRate() }.getOrDefault(false)
+        _state.update { it.copy(canRate = rates) }
+    }
+
+    fun setPlayerColour(colour: ThemeColour) {
+        val id = state.value.selectedPlayerId ?: return
+        changePlayerSetting { player ->
+            setPlayerColour(player, colour)
+            _state.update { it.copy(playerColours = it.playerColours + (id to colour.key)) }
+        }
+    }
+
+    override fun saveInterfaceDefault() = interfaceDefaults("Could not save the default") { lms ->
+        lms.saveInterfaceDefaults(state.value.interfaceSettings)
+        "Saved as default."
+    }
+
+    override fun revertInterface() = interfaceDefaults("Could not read the default") { lms ->
+        val plain = InterfaceSettings(allOptions = state.value.interfaceSettings.allOptions)
+        val stored = lms.interfaceDefaults(plain)
+        changeInterface { stored ?: plain }
+        if (stored != null) "Reverted to the default on the server." else "Reverted to LyrAMP's own default: none is saved on the server."
+    }
+
+    private fun interfaceDefaults(failed: String, block: suspend (LmsClient) -> String) {
+        val lms = client
+        if (lms == null) {
+            _state.update { it.copy(settingsMessage = "$failed: not connected to the server.") }
+            return
+        }
+        viewModelScope.launch {
+            val message = try {
+                block(lms)
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Interface defaults failed", e)
+                "$failed: ${e.message}"
+            }
+            _state.update { it.copy(settingsMessage = message) }
+        }
+    }
+
+    override fun loadBrowseModes() {
+        val lms = client ?: return
+        viewModelScope.launch { fetchBrowseModes(lms) }
+    }
+
+    private suspend fun fetchBrowseModes(lms: LmsClient) {
+        if (!state.value.browseModes.isNullOrEmpty()) return
+        val modes = try {
+            lms.browseModes()
+        } catch (e: IOException) {
+            AppLog.w(TAG, "Browse modes request failed", e)
+            emptyList()
+        }
+        _state.update { it.copy(browseModes = modes) }
+    }
+
+    override fun rateTrack(stars: Int) {
+        val track = state.value.playerStatus?.currentTrack?.takeIf { !it.isRemote } ?: return
+        val trackId = track.id ?: return
+        command { rate(it, trackId, stars) }
+    }
+
+    /** The selected player's next alarm, in epoch seconds, for the screensaver's clock. */
+    suspend fun nextAlarm(): Long? {
+        val id = state.value.selectedPlayerId?.takeIf { it != OFFLINE_PLAYER_ID } ?: return null
+        return runCatching { client?.nextAlarm(id) }.getOrNull()
+    }
+
+    override fun defaultBackdrop(kind: Backdrop): String? =
+        state.value.endpoint?.takeIf { !state.value.isOffline }?.let { "${it.baseUrl}material/backdrops/${kind.file}.jpg" }
 
     fun closePlayer() {
         stopPolling()
@@ -1777,6 +1877,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         loadLibrary(view)
     }
 
+    override fun libraryHome() {
+        if (state.value.screen == Screen.Library && state.value.libraryStack.size > 1) {
+            libraryBackTo(1)
+            return
+        }
+        _state.update { it.copy(libraryStack = emptyList()) }
+        openLibrary()
+    }
+
     override fun showNowPlaying() {
         if (state.value.selectedPlayerId == null) return
         if (state.value.isOffline) app.offlinePlayer.publish()
@@ -1871,8 +1980,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         }
     }
 
-    override fun libraryBack() {
-        val stack = state.value.libraryStack.dropLast(1)
+    override fun libraryBack() = libraryBackTo(state.value.libraryStack.size - 1)
+
+    override fun libraryBackTo(depth: Int) {
+        val stack = state.value.libraryStack.take(depth)
         if (stack.isEmpty()) {
             _state.update { it.copy(screen = Screen.NowPlaying, libraryStack = emptyList()) }
             return
@@ -2046,15 +2157,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
                 return@launch
             }
             if (view is LibraryView.MyMusic) {
-                if (state.value.browseModes.isNullOrEmpty()) {
-                    val modes = try {
-                        lms.browseModes()
-                    } catch (e: IOException) {
-                        AppLog.w(TAG, "Browse modes request failed", e)
-                        emptyList()
-                    }
-                    _state.update { it.copy(browseModes = modes) }
-                }
+                fetchBrowseModes(lms)
                 return@launch
             }
             if (view is LibraryView.Menu) {

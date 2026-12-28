@@ -75,10 +75,12 @@ fun SlimBrowseList(state: UiState, ui: PlayerUi, view: LibraryView.Menu) {
     }
     var asking by remember { mutableStateOf<SbItem?>(null) }
     val inFavorites = view.top == TopMenu.Favorites || view.command.cmd.firstOrNull() == "favorites"
+    val sort = inFavorites && LocalInterface.current.sortFavorites
+    val items = remember(page, sort) { if (sort) page.items.sortedFavorites() else page.items }
     LazyColumn(Modifier.fillMaxSize()) {
         page.text?.let { text -> item { BlockText(text) } }
         if (page.items.isEmpty() && page.text == null) item { Text("Empty", Modifier.padding(16.dp)) }
-        itemsIndexed(page.items, key = { i, it -> "$i-${it.title}" }) { _, item ->
+        itemsIndexed(items, key = { i, it -> "$i-${it.title}" }) { _, item ->
             when {
                 item.isHeader -> BrowseHeader(item.title)
                 item.textarea != null -> BlockText(item.textarea!!)
@@ -104,6 +106,10 @@ fun SlimBrowseList(state: UiState, ui: PlayerUi, view: LibraryView.Menu) {
         }
     }
 }
+
+/** "Sort favorites list": folders first, then by name, as lms-material sorts them. */
+internal fun List<SbItem>.sortedFavorites(): List<SbItem> =
+    sortedWith(compareByDescending<SbItem> { it.hasItems && !it.isPlayable }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.title })
 
 @Composable
 private fun SlimBrowseRow(item: SbItem, page: SbPage, ui: PlayerUi, inFavorites: Boolean, onAsk: () -> Unit) {
@@ -154,7 +160,7 @@ private fun SlimBrowseRow(item: SbItem, page: SbPage, ui: PlayerUi, inFavorites:
                 item.input -> ListIcon(PlayerIcons.Search)
                 inFavorites && item.type == null && item.hasItems && item.icon == null -> ListIcon(LmsIcons.FolderFavorite)
                 else -> ui.browseImageUrl(item.icon, 300)?.let { url ->
-                    Box(Modifier.size(48.dp).clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                    Box(Modifier.size(48.dp).clip(coverShape()).background(MaterialTheme.colorScheme.surfaceVariant)) {
                         CoverImage(url, ui.artworkAuthHeader(), Modifier.fillMaxSize())
                     }
                 } ?: ListIcon(if (item.isPlayable) PlayerIcons.MusicNote else LmsIcons.List)

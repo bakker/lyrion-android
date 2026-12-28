@@ -6,7 +6,7 @@
  * License, or (at your option) any later version. See the LICENSE file for details.
  */
 
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 
 package io.github.bakker.lyrion.app.ui
 
@@ -22,6 +22,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,6 +49,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -87,11 +90,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -101,6 +106,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -123,6 +129,10 @@ import io.github.bakker.lyrion.core.rpc.Pin
 import io.github.bakker.lyrion.core.rpc.RandomMixSettings
 import io.github.bakker.lyrion.core.rpc.LibraryItem
 import io.github.bakker.lyrion.core.rpc.QueueAction
+import io.github.bakker.lyrion.core.ui.ColourUsage
+import io.github.bakker.lyrion.core.ui.InterfaceSettings
+import io.github.bakker.lyrion.core.ui.NowPlayingBar
+import io.github.bakker.lyrion.core.ui.adjustVolume
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -153,6 +163,12 @@ interface PlayerUi {
 
     fun openPlayer(playerId: String)
     fun togglePlayerPower(playerId: String)
+    /** Stores the playing track's rating, 0 (unrated) to 5 stars. */
+    fun rateTrack(stars: Int) = Unit
+
+    /** lms-material's own picture for a page without a cover to draw behind it ("Use default backgrounds"). */
+    fun defaultBackdrop(kind: Backdrop): String? = null
+
     fun openVolumes()
     fun setPlayerVolume(playerId: String, volume: Int)
     fun togglePlayerMute(playerId: String)
@@ -175,6 +191,9 @@ interface PlayerUi {
 
     fun libraryOpen(view: LibraryView)
     fun libraryBack()
+    /** Straight back to the page that is [depth] deep (1 = the first), and to Home from any screen. */
+    fun libraryBackTo(depth: Int) = Unit
+    fun libraryHome() = Unit
     fun libraryRefresh()
     fun libraryTap(item: LibraryItem)
     fun queueLibraryItem(item: LibraryItem, action: QueueAction)
@@ -279,31 +298,82 @@ fun coverColours(bitmap: Bitmap): CoverColours? {
     return CoverColours.from(pixels)
 }
 
-/** Colours of the player screens: taken from the cover in dark mode, as lms-material does. */
+/**
+ * Colours of the player screens: taken from the cover, or the chosen colour. [onBar] is for what is
+ * on the top and bottom bars, [subBar] the bar below the top one (never in the toolbars' colour).
+ */
 @Immutable
-data class ChromeColours(val bar: Color, val accent: Color, val backdrop: Color, val dark: Boolean)
+data class ChromeColours(
+    val bar: Color,
+    val accent: Color,
+    val backdrop: Color,
+    val dark: Boolean,
+    val onBar: Color = if (dark) Color.White else Color.Black,
+    val subBar: Color = bar,
+) {
+    val onBarDim: Color get() = onBar.copy(alpha = 0.7f)
+}
 
 val LocalChrome = staticCompositionLocalOf { ChromeColours(Color.DarkGray, Color.White, Color.Black, true) }
+
+/** The pages that draw a cover behind them; [file] is lms-material's default picture for it. */
+enum class Backdrop(val file: String) { Browse("browse"), Playing("nowplaying"), Queue("queue"), Info("nowplaying") }
+
+private fun InterfaceSettings.draws(kind: Backdrop): Boolean = when (kind) {
+    Backdrop.Browse -> browseBackdrop
+    Backdrop.Playing -> nowPlayingBackdrop
+    Backdrop.Queue -> queueBackdrop
+    Backdrop.Info -> infoBackdrop
+}
 
 @Composable
 fun chromeColours(cover: CoverArt?): ChromeColours {
     val scheme = MaterialTheme.colorScheme
+    val settings = LocalInterface.current
+    val toolbar = LocalToolbar.current
     val dark = scheme.background.luminance() < 0.5f
-    val colours = cover?.colours
-    return if (dark && colours != null) {
-        ChromeColours(bar = Color(colours.tint), accent = Color(colours.accent), backdrop = Color(colours.tint), dark = true)
-    } else {
-        ChromeColours(bar = scheme.surfaceContainer, accent = scheme.primary, backdrop = scheme.background, dark = dark)
+    val colours = cover?.colours?.takeIf { settings.colourUsage == ColourUsage.FromCover }
+    val plain = scheme.surfaceContainer
+    if (colours == null) {
+        return ChromeColours(
+            bar = toolbar?.bar ?: plain,
+            accent = scheme.primary,
+            backdrop = scheme.background,
+            dark = dark,
+            onBar = toolbar?.onBar ?: scheme.onSurface,
+            subBar = plain,
+        )
     }
+    val accent = if (dark) Color(colours.accent) else Color(colours.accent).readableOnLight()
+    val tinted = when {
+        !settings.tinted -> plain
+        dark -> Color(colours.tint)
+        else -> lerp(plain, accent, 0.12f)
+    }
+    // A cover's colour is light in dark mode; a toolbar filled with it is taken down to carry white text.
+    val bar = if (toolbar == null) tinted else accent.readableOnLight()
+    return ChromeColours(
+        bar = bar,
+        accent = accent,
+        backdrop = if (dark && settings.tinted) Color(colours.tint) else scheme.background,
+        dark = dark,
+        onBar = if (toolbar == null) scheme.onSurface else onColour(bar),
+        subBar = tinted,
+    )
 }
 
-/** The blurred cover behind the player screens, darkened (or lightened) so text stays readable. */
+/**
+ * The blurred cover behind the player screens, darkened (or lightened) so text stays readable.
+ * Without a cover, [fallbackUrl] (lms-material's default picture for the page) takes its place.
+ */
 @Composable
-fun CoverBackdrop(cover: CoverArt?) {
+fun CoverBackdrop(cover: CoverArt?, fallbackUrl: String? = null, authHeader: String? = null) {
     val scheme = MaterialTheme.colorScheme
     val chrome = LocalChrome.current
     Box(Modifier.fillMaxSize().background(scheme.background)) {
-        if (cover != null) {
+        if (cover == null) {
+            CoverImage(fallbackUrl, authHeader, Modifier.fillMaxSize().alpha(if (chrome.dark) 0.55f else 0.35f))
+        } else {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 Image(
                     cover.image,
@@ -341,13 +411,28 @@ fun PlayerShell(
     ui: PlayerUi,
     cover: CoverArt?,
     bottomBar: @Composable () -> Unit,
+    backdrop: Backdrop,
     preview: ShellPreview = ShellPreview.None,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val settings = LocalInterface.current
     val drawer = rememberDrawerState(if (preview == ShellPreview.Drawer) DrawerValue.Open else DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var volumesOpen by remember { mutableStateOf(preview == ShellPreview.Volume) }
-    val chrome = chromeColours(cover)
+    // "Use full screen for background" off: Now Playing's bars keep to the theme, the cover stays between them.
+    val full = backdrop != Backdrop.Playing || settings.nowPlayingFull
+    val chrome = chromeColours(cover).let {
+        if (full || LocalToolbar.current != null) it else it.copy(bar = MaterialTheme.colorScheme.surfaceContainer)
+    }
+    if (LocalToolbar.current != null) SystemBarIcons(light = chrome.onBar.luminance() < 0.5f, lightNavigation = chrome.onBar.luminance() < 0.5f)
+    val picture: @Composable () -> Unit = {
+        if (settings.draws(backdrop)) {
+            val nothing = state.playerStatus != null && state.artworkUrl == null
+            CoverBackdrop(cover, if (nothing && settings.defaultBackdrops) ui.defaultBackdrop(backdrop) else null, ui.artworkAuthHeader())
+        } else {
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+        }
+    }
     CompositionLocalProvider(LocalChrome provides chrome, LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
         ModalNavigationDrawer(
             drawerState = drawer,
@@ -355,11 +440,14 @@ fun PlayerShell(
                 PlayerDrawer(state, ui, onClose = { scope.launch { drawer.close() } })
             },
         ) {
-            Box(Modifier.fillMaxSize()) {
-                CoverBackdrop(cover)
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                if (full) picture()
                 Column(Modifier.fillMaxSize()) {
                     PlayerTopBar(
                         state,
+                        ui,
+                        // Browse and Queue show what plays here when the bar for it is off or has no room for play/pause.
+                        bar = settings.nowPlayingBar.takeIf { backdrop == Backdrop.Browse || backdrop == Backdrop.Queue },
                         onMenu = { scope.launch { drawer.open() } },
                         onVolume = {
                             if (!volumesOpen) ui.openVolumes()
@@ -369,6 +457,7 @@ fun PlayerShell(
                     )
                     if (state.serverUnreachable) UnreachableBar(state, ui)
                     Box(Modifier.weight(1f).fillMaxWidth()) {
+                        if (!full) picture()
                         Column(Modifier.fillMaxSize(), content = content)
                         VolumePanel(state, ui, visible = volumesOpen, onDismiss = { volumesOpen = false })
                     }
@@ -387,7 +476,17 @@ fun PlayerShell(
 }
 
 @Composable
-private fun PlayerTopBar(state: UiState, onMenu: () -> Unit, onVolume: () -> Unit, onInfo: () -> Unit) {
+private fun PlayerTopBar(
+    state: UiState,
+    ui: PlayerUi,
+    bar: NowPlayingBar?,
+    onMenu: () -> Unit,
+    onVolume: () -> Unit,
+    onInfo: () -> Unit,
+) = CompositionLocalProvider(LocalContentColor provides LocalChrome.current.onBar) {
+    val playing = state.playerStatus?.currentTrack?.takeIf { bar == NowPlayingBar.None }
+    val withPlay = bar == NowPlayingBar.None || bar == NowPlayingBar.Thin
+    val clock = LocalInterface.current.clock && playing == null
     val chrome = LocalChrome.current
     val status = state.playerStatus
     val name = status?.playerName ?: state.status?.players?.firstOrNull { it.id == state.selectedPlayerId }?.name ?: ""
@@ -395,41 +494,57 @@ private fun PlayerTopBar(state: UiState, onMenu: () -> Unit, onVolume: () -> Uni
         Modifier.fillMaxWidth().background(chrome.bar.copy(alpha = 0.92f)).statusBarsPadding().height(56.dp),
     ) {
         Row(
-            Modifier.align(Alignment.CenterStart).fillMaxWidth(0.38f),
+            Modifier.align(Alignment.CenterStart).fillMaxWidth(if (clock) 0.38f else 0.6f),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onMenu) { Icon(PlayerIcons.Menu, contentDescription = "Players and settings") }
-            Text(
-                name,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
+            Column(Modifier.weight(1f, fill = false)) {
+                Text(
+                    name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (playing != null) {
+                    Text(
+                        listOfNotNull(playing.title, playing.artist).joinToString(" • "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = chrome.onBarDim,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
             if (status?.isSynced == true) {
                 Icon(
                     PlayerIcons.Link,
                     contentDescription = "Synced",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = chrome.onBarDim,
                     modifier = Modifier.padding(start = 4.dp).size(16.dp),
                 )
             }
         }
-        Clock(Modifier.align(Alignment.Center))
-        // The offline player has no LMS volume or track information; the phone's keys set its volume.
-        if (!state.isOffline) Row(Modifier.align(Alignment.CenterEnd)) {
-            IconButton(onClick = onVolume) {
+        if (clock) Clock(Modifier.align(Alignment.Center))
+        Row(Modifier.align(Alignment.CenterEnd)) {
+            if (withPlay) {
+                val on = status?.mode == PlayMode.Play
+                IconButton(onClick = ui::togglePlay) {
+                    Icon(if (on) PlayerIcons.Pause else PlayerIcons.Play, contentDescription = if (on) "Pause" else "Play")
+                }
+            }
+            // The offline player has no LMS volume or track information; the phone's keys set its volume.
+            if (!state.isOffline) IconButton(onClick = onVolume) {
                 Icon(
                     volumeIcon(status?.isMuted == true, status?.volume ?: 0),
                     contentDescription = "Volume",
                 )
             }
-            IconButton(onClick = onInfo) {
+            if (!state.isOffline) IconButton(onClick = onInfo) {
                 Icon(
                     PlayerIcons.Info,
                     contentDescription = "Track information",
-                    tint = if (state.screen == Screen.TrackInfo) chrome.accent else MaterialTheme.colorScheme.onSurface,
+                    tint = if (state.screen == Screen.TrackInfo && LocalToolbar.current == null) chrome.accent else chrome.onBar,
                 )
             }
         }
@@ -475,7 +590,7 @@ private fun Clock(modifier: Modifier) {
     }
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(time, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-        Text(date, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(date, style = MaterialTheme.typography.labelSmall, color = LocalChrome.current.onBarDim)
     }
 }
 
@@ -519,20 +634,26 @@ private fun VolumeRow(v: PlayerVolume, selected: Boolean, ui: PlayerUi) {
     val chrome = LocalChrome.current
     var dragging by remember { mutableStateOf<Float?>(null) }
     LaunchedEffect(v.volume) { if (dragging?.roundToInt() == v.volume) dragging = null }
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-        Text(
-            v.name,
-            style = MaterialTheme.typography.labelLarge,
-            color = if (selected) chrome.accent else MaterialTheme.colorScheme.onSurface,
-            fontWeight = if (selected) FontWeight.SemiBold else null,
-        )
+    val step = LocalInterface.current.volumeStep
+    val current = (dragging ?: v.volume.toFloat()).roundToInt()
+    // lms-material's volume dialog: Mute in words, and buttons for one volume step on each side of the slider.
+    Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { ui.togglePlayerMute(v.playerId) }) {
-                Icon(
-                    volumeIcon(v.muted, v.volume),
-                    contentDescription = if (v.muted) "Unmute ${v.name}" else "Mute ${v.name}",
-                )
+            Text(
+                v.name,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (selected) chrome.accent else MaterialTheme.colorScheme.onSurface,
+                fontWeight = if (selected) FontWeight.SemiBold else null,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = { ui.togglePlayerMute(v.playerId) }, colors = ButtonDefaults.textButtonColors(contentColor = chrome.accent)) {
+                Text(if (v.muted) "Unmute" else "Mute")
             }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (!v.fixed) VolumeStep(v, up = false) { ui.setPlayerVolume(v.playerId, adjustVolume(current, up = false, step)) }
             if (v.fixed) {
                 Text("Fixed volume", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
@@ -543,9 +664,10 @@ private fun VolumeRow(v: PlayerVolume, selected: Boolean, ui: PlayerUi) {
                     description = "Volume of ${v.name}",
                     modifier = Modifier.weight(1f),
                 )
+                VolumeStep(v, up = true) { ui.setPlayerVolume(v.playerId, adjustVolume(current, up = true, step)) }
                 Text(
-                    "${(dragging ?: v.volume.toFloat()).roundToInt()}",
-                    Modifier.padding(start = 8.dp).widthIn(min = 28.dp),
+                    "$current",
+                    Modifier.widthIn(min = 28.dp),
                     style = MaterialTheme.typography.labelLarge,
                 )
             }
@@ -553,12 +675,74 @@ private fun VolumeRow(v: PlayerVolume, selected: Boolean, ui: PlayerUi) {
     }
 }
 
+@Composable
+private fun VolumeStep(v: PlayerVolume, up: Boolean, onClick: () -> Unit) {
+    IconButton(onClick = onClick) {
+        Icon(
+            if (v.muted) PlayerIcons.VolumeOff else if (up) PlayerIcons.VolumeUp else LmsIcons.VolumeDown,
+            contentDescription = if (up) "${v.name} louder" else "${v.name} softer",
+        )
+    }
+}
+
+/**
+ * The bottom of Browse and Queue, as "Mobile layout now-playing bar" says: the now playing bar in
+ * place of the tabs, or the tabs with a bar of one line, two lines or none above them.
+ */
+@Composable
+fun BrowseBar(state: UiState, ui: PlayerUi, cover: CoverArt?, current: PlayerTab) {
+    val mode = LocalInterface.current.nowPlayingBar
+    if (mode == NowPlayingBar.ReplaceNavigation) {
+        if (current == PlayerTab.Queue) {
+            MiniPlayer(state, ui, cover, LmsIcons.LibraryMusicOutline, "Browse", ui::openLibrary)
+        } else {
+            MiniPlayer(state, ui, cover, LmsIcons.QueueMusicOutline, "Queue", ui::openQueue)
+        }
+        return
+    }
+    Column {
+        when (mode) {
+            NowPlayingBar.Thick -> MiniPlayer(state, ui, cover, null, "", {})
+            NowPlayingBar.Thin -> ThinPlayer(state, ui)
+            else -> Unit
+        }
+        PlayerTabs(current, ui)
+    }
+}
+
+/** One line: title and artist; play/pause is in the top bar then. */
+@Composable
+private fun ThinPlayer(state: UiState, ui: PlayerUi) {
+    val chrome = LocalChrome.current
+    val track = state.playerStatus?.currentTrack
+    Text(
+        track?.let { listOfNotNull(it.title, it.artist).joinToString(" • ") } ?: "Nothing playing",
+        style = MaterialTheme.typography.bodyMedium,
+        color = chrome.onBar,
+        textAlign = TextAlign.Center,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.fillMaxWidth().background(chrome.bar.copy(alpha = 0.95f)).clickable(onClick = ui::showNowPlaying)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    )
+}
+
 /** Browse · Playing · Queue, as on lms-material's phone Now Playing view. */
 @Composable
 fun PlayerTabs(current: PlayerTab, ui: PlayerUi) {
     val chrome = LocalChrome.current
     NavigationBar(containerColor = chrome.bar.copy(alpha = 0.92f), tonalElevation = 0.dp) {
-        val colours = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f))
+        val colours = if (LocalToolbar.current == null) {
+            NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f))
+        } else {
+            NavigationBarItemDefaults.colors(
+                indicatorColor = chrome.onBar.copy(alpha = 0.2f),
+                selectedIconColor = chrome.onBar,
+                selectedTextColor = chrome.onBar,
+                unselectedIconColor = chrome.onBarDim,
+                unselectedTextColor = chrome.onBarDim,
+            )
+        }
         listOf(
             // lms-material: filled icon for the open tab, outlined for the others (js/constants.js).
             Triple(PlayerTab.Browse, PlayerIcons.LibraryMusic to LmsIcons.LibraryMusicOutline, "Browse"),
@@ -586,16 +770,17 @@ fun PlayerTabs(current: PlayerTab, ui: PlayerUi) {
 /**
  * The now playing bar at the bottom of Browse and Queue: cover, title, artist • album artist •
  * album, a button for the other view ([otherIcon]) and play/pause. Tapping it opens Now Playing.
+ * Without [otherIcon] it is lms-material's two-line bar, which sits on top of the tabs.
  */
 @Composable
 fun MiniPlayer(
     state: UiState,
     ui: PlayerUi,
     cover: CoverArt?,
-    otherIcon: ImageVector,
+    otherIcon: ImageVector?,
     otherLabel: String,
     onOther: () -> Unit,
-) {
+) = CompositionLocalProvider(LocalContentColor provides LocalChrome.current.onBar) {
     val chrome = LocalChrome.current
     val status = state.playerStatus
     val track = status?.currentTrack
@@ -605,15 +790,15 @@ fun MiniPlayer(
     } else {
         0f
     }
-    Column(Modifier.fillMaxWidth().background(chrome.bar.copy(alpha = 0.95f)).navigationBarsPadding()) {
-        Box(Modifier.fillMaxWidth().height(3.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))) {
-            Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(chrome.accent))
+    Column(Modifier.fillMaxWidth().background(chrome.bar.copy(alpha = 0.95f)).then(if (otherIcon != null) Modifier.navigationBarsPadding() else Modifier)) {
+        Box(Modifier.fillMaxWidth().height(3.dp).background(chrome.onBar.copy(alpha = 0.12f))) {
+            Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(if (LocalToolbar.current == null) chrome.accent else chrome.onBar))
         }
         Row(
             Modifier.fillMaxWidth().height(68.dp).clickable(onClick = ui::showNowPlaying).padding(end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.padding(6.dp).size(56.dp).clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+            Box(Modifier.padding(6.dp).size(56.dp).clip(coverShape(4.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
                 if (cover != null) {
                     Image(cover.image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 }
@@ -629,13 +814,13 @@ fun MiniPlayer(
                     Text(
                         listOfNotNull(track.artist, track.albumArtist?.takeIf { it != track.artist }, track.album).joinToString(" • "),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = chrome.onBarDim,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
-            IconButton(onClick = onOther) { Icon(otherIcon, contentDescription = otherLabel) }
+            if (otherIcon != null) IconButton(onClick = onOther) { Icon(otherIcon, contentDescription = otherLabel) }
             PlayPauseButton(status?.mode == PlayMode.Play, ui::togglePlay, size = 44)
         }
     }
@@ -644,14 +829,15 @@ fun MiniPlayer(
 /** lms-material's play button: a light disc with a dark symbol. */
 @Composable
 fun PlayPauseButton(playing: Boolean, onClick: () -> Unit, size: Int) {
+    val disc = LocalContentColor.current
     Box(
-        Modifier.size(size.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface).clickable(onClick = onClick),
+        Modifier.size(size.dp).clip(CircleShape).background(disc).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             if (playing) PlayerIcons.Pause else PlayerIcons.Play,
             contentDescription = if (playing) "Pause" else "Play",
-            tint = MaterialTheme.colorScheme.surface,
+            tint = if (disc == MaterialTheme.colorScheme.onSurface) MaterialTheme.colorScheme.surface else LocalChrome.current.bar,
             modifier = Modifier.size((size * 0.55f).dp),
         )
     }
@@ -704,6 +890,7 @@ private fun PlayerDrawer(state: UiState, ui: PlayerUi, onClose: () -> Unit) {
                     onPower = {},
                 )
             }
+            DrawerShortcuts(state, ui, onClose)
         }
         if (state.status?.players.orEmpty().any { it.isConnected }) {
             HorizontalDivider()
@@ -717,14 +904,39 @@ private fun PlayerDrawer(state: UiState, ui: PlayerUi, onClose: () -> Unit) {
             modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
         )
         DrawerRow(LmsIcons.AppSettings, "Application") { onClose(); ui.openApplicationSettings() }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            DrawerRow(LmsIcons.UiSettings, "Interface") { onClose(); ui.openInterfaceSettings() }
-        }
+        DrawerRow(LmsIcons.UiSettings, "Interface") { onClose(); ui.openInterfaceSettings() }
         if (state.selectedPlayerId != null && !state.isOffline) {
             DrawerRow(LmsIcons.PlayerSettings, "Player") { onClose(); ui.openPlayerSettings() }
         }
         if (state.status != null) DrawerRow(LmsIcons.ServerSettings, "Server") { onClose(); ui.openServerSettings() }
         Spacer(Modifier.height(8.dp))
+    }
+}
+
+/**
+ * "Shortcuts" (Main Menu settings): Home and what is pinned to it, as lms-material's main menu
+ * lists them; radio streams and random mixes stay out.
+ */
+@Composable
+private fun DrawerShortcuts(state: UiState, ui: PlayerUi, onClose: () -> Unit) {
+    val settings = LocalInterface.current
+    val pins = state.pins.filterNot { it.kind == Pin.Kind.Station || it.kind == Pin.Kind.SavedMix || it.kind == Pin.Kind.RandomMixes }
+    if (!settings.drawerShortcuts || state.isOffline || pins.isEmpty()) return
+    HorizontalDivider(Modifier.padding(top = 8.dp))
+    Text(
+        "Shortcuts",
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
+    )
+    DrawerRow(LmsIcons.Home, "Home") { onClose(); ui.libraryHome() }
+    pins.forEach { pin ->
+        DrawerRow(pinIcon(pin), pin.title) {
+            onClose()
+            // An Extras page opens over whatever is on screen; the others are pages of Browse.
+            if (pin.kind != Pin.Kind.Extra) ui.libraryHome()
+            openPin(pin, ui)
+        }
     }
 }
 
@@ -832,16 +1044,32 @@ fun SubToolbar(
     title: String,
     subtitle: String? = null,
     onBack: (() -> Unit)? = null,
+    /** Goes to Home: a long press on Back, and with [showHome] a button of its own. */
+    onHome: (() -> Unit)? = null,
+    showHome: Boolean = false,
+    /** The pages above this one, by title: a tap on the title lists them. */
+    history: List<Pair<String, () -> Unit>> = emptyList(),
     actions: @Composable () -> Unit = {},
 ) {
     val chrome = LocalChrome.current
+    var menu by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().background(chrome.bar.copy(alpha = 0.6f)).height(64.dp)
+        Modifier.fillMaxWidth().background(chrome.subBar.copy(alpha = 0.6f)).height(64.dp)
             .padding(start = if (onBack == null) 16.dp else 4.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (onBack != null) IconButton(onClick = onBack) { Icon(PlayerIcons.ArrowBack, contentDescription = "Back") }
-        Column(Modifier.weight(1f)) {
+        if (onBack != null) {
+            Box(
+                Modifier.size(48.dp).clip(CircleShape)
+                    .combinedClickable(onClick = onBack, onLongClick = onHome, onLongClickLabel = "Home", role = Role.Button),
+                contentAlignment = Alignment.Center,
+            ) { Icon(PlayerIcons.ArrowBack, contentDescription = "Back") }
+        }
+        if (showHome && onHome != null) IconButton(onClick = onHome) { Icon(LmsIcons.Home, contentDescription = "Home") }
+        Column(Modifier.weight(1f).clickable(enabled = history.isNotEmpty(), onClickLabel = "History") { menu = true }) {
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                history.forEach { (label, open) -> DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; open() }) }
+            }
             Text(
                 title,
                 style = if (subtitle == null) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium,

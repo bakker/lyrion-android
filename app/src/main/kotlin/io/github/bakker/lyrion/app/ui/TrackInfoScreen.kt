@@ -50,7 +50,7 @@ fun TrackInfoContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val track = state.playerStatus?.currentTrack
     val info = state.trackInfo
-    PlayerShell(state, ui, cover, bottomBar = { PlayerTabs(PlayerTab.Playing, ui) }) {
+    PlayerShell(state, ui, cover, bottomBar = { PlayerTabs(PlayerTab.Playing, ui) }, backdrop = Backdrop.Info) {
         PrimaryTabRow(
             selectedTabIndex = tab,
             containerColor = Color.Transparent,

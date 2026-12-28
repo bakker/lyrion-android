@@ -15,6 +15,7 @@ import io.github.bakker.lyrion.core.model.ServerConfig
 import io.github.bakker.lyrion.core.quality.StreamQuality
 import io.github.bakker.lyrion.core.rpc.VirtualLibraries
 import io.github.bakker.lyrion.core.stream.NetworkProfile
+import io.github.bakker.lyrion.core.ui.InterfaceSettings
 
 /** Persists the chosen server. Passwords stay in app-private storage and never enter bug reports. */
 class SettingsStore(context: Context) {
@@ -57,6 +58,11 @@ class SettingsStore(context: Context) {
     var wallpaperColours: Boolean
         get() = prefs.getBoolean(KEY_WALLPAPER_COLOURS, false)
         set(value) = prefs.edit { putBoolean(KEY_WALLPAPER_COLOURS, value) }
+
+    /** Interface settings: how the app looks, as lms-material's page of that name. */
+    var interfaceSettings: InterfaceSettings
+        get() = InterfaceSettings.decode(prefs.getString(KEY_INTERFACE, null))
+        set(value) = prefs.edit { putString(KEY_INTERFACE, value.encode()) }
 
     /** The player last opened, so notification controls work again after a restart. */
     var lastPlayerId: String?
@@ -211,6 +217,7 @@ class SettingsStore(context: Context) {
         set(value) = prefs.edit { putBoolean(KEY_CAR_IGNORE_PLAY, value) }
 
     private companion object {
+        const val KEY_INTERFACE = "interface_settings"
         const val KEY_CAR_TABS = "car_tabs"
         const val KEY_CAR_ALBUM_PLAYS = "car_album_plays"
         const val KEY_CAR_UNPLAYED = "car_unplayed"

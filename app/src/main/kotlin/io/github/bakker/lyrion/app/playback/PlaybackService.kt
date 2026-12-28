@@ -109,7 +109,9 @@ class PlaybackService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
         app = application as LyrionApp
-        player = LmsRemotePlayer(scope, ::fetchStatus, ::playSearch, ::playMediaId, "$packageName.artwork")
+        player = LmsRemotePlayer(scope, ::fetchStatus, ::playSearch, ::playMediaId, "$packageName.artwork") {
+            app.settings.interfaceSettings.volumeStep
+        }
         carLibrary = CarLibrary(packageName, app.settings) { target?.playerId }
         // Android Auto can start the service without the app having run; follow the last player.
         if (app.playback.target.value == null) {

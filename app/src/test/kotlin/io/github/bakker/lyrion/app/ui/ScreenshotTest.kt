@@ -59,6 +59,15 @@ import io.github.bakker.lyrion.core.rpc.ServerInformation
 import io.github.bakker.lyrion.core.rpc.SbItem
 import io.github.bakker.lyrion.core.rpc.SbPage
 import io.github.bakker.lyrion.core.rpc.TopMenu
+import io.github.bakker.lyrion.core.ui.ColourUsage
+import io.github.bakker.lyrion.core.ui.FontSize
+import io.github.bakker.lyrion.core.ui.HomeButton
+import io.github.bakker.lyrion.core.ui.HomeItem
+import io.github.bakker.lyrion.core.ui.InterfaceSettings
+import io.github.bakker.lyrion.core.ui.NowPlayingBar
+import io.github.bakker.lyrion.core.ui.Screensaver
+import io.github.bakker.lyrion.core.ui.ThemeColour
+import io.github.bakker.lyrion.core.ui.UiTheme
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -412,6 +421,98 @@ class ScreenshotTest {
         }
     }
 
+    // --- Interface settings: the page, and what its options do -----------------------------------
+
+    @Test fun interfaceSettings() = shot("interface-settings") { InterfaceSettingsScreen(playing, Ui) }
+
+    /** Every option on one tall picture, so its order and wording can be compared with lms-material's. */
+    @Test
+    @Config(qualifiers = "w411dp-h5200dp-night-xhdpi")
+    fun interfaceAllOptions() {
+        val s = InterfaceSettings(allOptions = true, colourUsage = ColourUsage.Standard, screensaver = Screensaver.MovingClock)
+        shot("interface-all-options", settings = s) { InterfaceSettingsScreen(playing.copy(interfaceSettings = s), Ui) }
+    }
+
+    @Test fun interfaceBrowseModes() = shot("interface-browse-modes") {
+        androidx.compose.material3.Surface(color = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh) {
+            val modes = listOf("Album Artists", "All Artists", "Releases", "Random Releases", "Genres", "Years", "Playlists")
+            BrowseModeChoices(modes.map { BrowseMode(it, it, 1.0, emptyMap()) }, InterfaceSettings(disabledModes = setOf("Years")), Ui)
+        }
+    }
+
+    private val blue = InterfaceSettings(colourUsage = ColourUsage.Standard, colour = ThemeColour.Blue)
+
+    @Test fun themeBlack() = shot("theme-black", settings = blue.copy(theme = UiTheme.Black)) { InterfaceSettingsScreen(playing, Ui) }
+
+    @Test fun themeLightToolbars() = shot("theme-light-toolbars", dark = false, settings = blue.copy(colourToolbars = true)) {
+        InterfaceSettingsScreen(playing, Ui)
+    }
+
+    @Test fun themeLyrion() = shot("theme-lyrion", settings = blue.copy(theme = UiTheme.Lyrion, colour = ThemeColour.Lyrion, browseBackdrop = false)) {
+        LibraryContent(playing.copy(screen = Screen.Library), Ui, greenCover)
+    }
+
+    /** Colored toolbars, everything Now Playing can show, and the skip buttons. */
+    @Test fun nowPlayingDetails() = shot(
+        "now-playing-details",
+        settings = blue.copy(
+            colourToolbars = true, nowPlayingTrackNumber = true, techInfo = true, nowPlayingContext = true, showRating = true, roundCovers = false, clock = false,
+        ),
+    ) {
+        val track = tracks[1].copy(rating = 70, techInfo = "940kbps VBR, 16bit, 44.1kHz, flc", credits = "by Paul Carrack")
+        NowPlayingContent(playing.copy(playerStatus = status(track, 38), canRate = true), Ui, greenCover)
+    }
+
+    @Test fun skipButtons() = shot("skip-buttons") {
+        androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.height(360.dp)) {
+            SkipButtons(playing, playing.playerStatus!!, Ui, InterfaceSettings()) {}
+        }
+    }
+
+    @Test fun nowPlayingBackdropInside() = shot("now-playing-backdrop-inside", settings = InterfaceSettings(nowPlayingFull = false)) {
+        NowPlayingContent(playing, Ui, greenCover)
+    }
+
+    @Test fun queueTwoLines() = shot(
+        "queue-two-lines",
+        settings = InterfaceSettings(queueThreeLines = false, queueTrackNumber = false, queueContext = true, nowPlayingBar = NowPlayingBar.Thick),
+    ) { QueueContent(playing.copy(screen = Screen.Queue), Ui, greenCover) }
+
+    @Test fun browseThinBar() = shot(
+        "browse-thin-bar",
+        settings = InterfaceSettings(nowPlayingBar = NowPlayingBar.Thin, browseSearch = false, hiddenHome = setOf(HomeItem.Apps, HomeItem.Extras)),
+    ) { LibraryContent(playing.copy(screen = Screen.Library), Ui, greenCover) }
+
+    /** No bar (title in the toolbar), the Home button, and tracks with context and technical info. */
+    @Test fun browseNoBar() = shot(
+        "browse-no-bar",
+        settings = InterfaceSettings(
+            nowPlayingBar = NowPlayingBar.None, homeButton = HomeButton.Always, browseContext = true, browseTechInfo = true, fontSize = FontSize.Large,
+        ),
+    ) {
+        val list = LibraryItem(LibraryKind.Playlist, "p1", "Train to Brussels")
+        LibraryContent(
+            playing.copy(
+                screen = Screen.Library,
+                libraryStack = listOf(LibraryView.Home, LibraryView.Playlists, LibraryView.PlaylistTracks(list)),
+                libraryItems = listOf(
+                    LibraryItem(LibraryKind.Track, "t1", "I Need You", "Paul Carrack", "c2", album = "Suburban Voodoo (1982)", techInfo = "16bit, 44.1kHz, flc", credits = "by Paul Carrack"),
+                    LibraryItem(LibraryKind.Track, "t2", "Call of the Wind", "Xandria", "c3", album = "Neverworld's End (2012)", techInfo = "320kbps CBR, 44.1kHz, mp3", credits = "by Xandria"),
+                ),
+            ),
+            Ui,
+            greenCover,
+        )
+    }
+
+    @Test fun drawerShortcuts() = shot("drawer-shortcuts", settings = InterfaceSettings(drawerShortcuts = true)) {
+        NowPlayingContent(playing, Ui, greenCover, ShellPreview.Drawer)
+    }
+
+    @Test fun screensaverClock() = shot("screensaver-clock") { ClockSaver("Living room", moving = false, alarm = { null }) }
+
+    @Test fun screensaverNowPlaying() = shot("screensaver-now-playing") { IdleNowPlaying(playing, greenCover) }
+
     @Test fun nowPlayingOffline() = shot("now-playing-offline") { NowPlayingContent(offlinePlaying, Ui, greenCover) }
 
     @Test fun drawerOffline() = shot("drawer-offline") { NowPlayingContent(offlinePlaying, Ui, greenCover, ShellPreview.Drawer) }
@@ -419,7 +520,7 @@ class ScreenshotTest {
     @Test fun nowPlayingLight() = shot("now-playing-light", dark = false) { NowPlayingContent(playing, Ui, greenCover) }
 
     @OptIn(ExperimentalCoilApi::class)
-    private fun shot(name: String, dark: Boolean = true, content: @Composable () -> Unit) {
+    private fun shot(name: String, dark: Boolean = true, settings: InterfaceSettings = InterfaceSettings(), content: @Composable () -> Unit) {
         if (!dark) org.robolectric.RuntimeEnvironment.setQualifiers("+notnight")
         captureRoboImage("build/screenshots/$name.png") {
             CompositionLocalProvider(
@@ -430,7 +531,7 @@ class ScreenshotTest {
                     fakeCover(colour, key.substringAfterLast('/').take(2).uppercase(), 150).asImage()
                 },
             ) {
-                LyrionTheme { content() }
+                LyrionTheme(settings) { content() }
             }
         }
     }
@@ -537,7 +638,13 @@ class ScreenshotTest {
     }
 
     /** A stand-in for the view model: every action does nothing. */
-    private object Ui : PlayerUi, PlayerManagerUi, InformationUi {
+    private object Ui : PlayerUi, PlayerManagerUi, InformationUi, InterfaceUi {
+        override fun closeSettings() = Unit
+        override fun setWallpaperColours(enabled: Boolean) = Unit
+        override fun changeInterface(change: (InterfaceSettings) -> InterfaceSettings) = Unit
+        override fun saveInterfaceDefault() = Unit
+        override fun revertInterface() = Unit
+        override fun loadBrowseModes() = Unit
         override fun closePage() = Unit
         override fun togglePlay() = Unit
         override fun skipPrevious() = Unit
