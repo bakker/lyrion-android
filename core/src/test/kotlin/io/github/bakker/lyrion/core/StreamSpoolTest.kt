@@ -9,6 +9,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -22,6 +23,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -140,6 +142,40 @@ class StreamSpoolTest {
         spool.cancel()
         assertTrue(failed.await(5, TimeUnit.SECONDS))
         assertFalse(File(dir, "f").exists())
+    }
+
+    /** OkHttp waits for a connection in a way that throws InterruptedException, not IOException (#43). */
+    @Test
+    fun cancelWhileConnectingDoesNotCrash() {
+        val connecting = CountDownLatch(1)
+        val client = OkHttpClient.Builder().addInterceptor {
+            connecting.countDown()
+            CountDownLatch(1).await()
+            throw IOException("never reached")
+        }.build()
+        val crash = AtomicReference<Throwable>()
+        val ended = CountDownLatch(1)
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> crash.set(e) }
+        try {
+            val download = StreamDownload(
+                client,
+                "http://localhost/",
+                emptyMap(),
+                File(dir, "connecting"),
+                onComplete = { ended.countDown() },
+                onFailed = { ended.countDown() },
+            ).start()
+            assertTrue(connecting.await(5, TimeUnit.SECONDS))
+            val worker = Thread.getAllStackTraces().keys.single { it.name == "stream-download" }
+            download.cancel()
+            worker.join(5_000)
+            assertFalse(worker.isAlive)
+            assertNull("the download thread crashed", crash.get())
+            assertEquals("a cancelled download reports nothing", 1, ended.count)
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(previous)
+        }
     }
 
     @Test

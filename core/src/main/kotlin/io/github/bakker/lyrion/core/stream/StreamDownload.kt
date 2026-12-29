@@ -102,6 +102,9 @@ class StreamDownload(
                 } catch (_: InterruptedException) {
                     break
                 }
+            } catch (_: InterruptedException) {
+                // Cancelled while OkHttp was still connecting: it doesn't wrap this in an IOException.
+                break
             }
         }
         spool.finish(lastError ?: IOException("Stream cancelled"))
