@@ -43,6 +43,7 @@ import io.github.bakker.lyrion.core.rpc.BrowseCategory
 import io.github.bakker.lyrion.core.rpc.BrowseMode
 import io.github.bakker.lyrion.core.rpc.LibraryItem
 import io.github.bakker.lyrion.core.rpc.LibraryKind
+import io.github.bakker.lyrion.core.rpc.TrackLinks
 import io.github.bakker.lyrion.core.rpc.MusicInfo
 import io.github.bakker.lyrion.core.rpc.QueueAction
 import io.github.bakker.lyrion.core.rpc.QueueItem
@@ -406,31 +407,36 @@ class ScreenshotTest {
     /** While tracks of a playlist are selected, at its fullest. */
     @Test fun trackSelection() = shot("track-selection") {
         androidx.compose.material3.Surface(color = androidx.compose.material3.MaterialTheme.colorScheme.background) {
-            val selection = TrackSelection(List(3) { LibraryItem(LibraryKind.Track, "$it", "Mysterons", duration = 306.0) })
+            val tracks = List(3) { LibraryItem(LibraryKind.Track, "$it", "Mysterons", duration = 306.0) }
+            val selection = ItemSelection()
             selection.canRemove = true
-            selection.rows = setOf(0, 2)
+            selection.toggle(tracks, 0)
+            selection.toggle(tracks, 2)
             SelectionToolbar(selection, Ui) {}
         }
     }
 
-    /** The menu of a tapped track (Robolectric captures no menu windows), as in an album. */
-    @Test fun trackMenu() = shot("track-menu") {
+    private val itemMenu = ItemMenu(ItemSelection(), onServer = true, canRate = true, discs = 2, rate = {}, showPicture = {}, remove = null)
+
+    /** A menu's entries on their own: Robolectric captures no menu windows. */
+    private fun shotMenu(name: String, items: @Composable () -> Unit) = shot(name) {
         androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.padding(24.dp)) {
             androidx.compose.material3.Surface(
                 shape = androidx.compose.material3.MaterialTheme.shapes.extraSmall,
                 color = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainer,
             ) {
-                androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.width(300.dp)) {
-                    TrackMenuItems(
-                        LibraryItem(LibraryKind.Track, "1", "Mysterons", artworkId = "c1"),
-                        0,
-                        LibraryItem(LibraryKind.Album, "2", "Dummy"),
-                        Ui,
-                        TrackMenu(TrackSelection(emptyList()), onServer = true, canRate = true, discs = 2, rate = {}, showPicture = {}, remove = null),
-                    ) {}
-                }
+                androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.width(300.dp)) { items() }
             }
         }
+    }
+
+    @Test fun trackMenu() = shotMenu("track-menu") {
+        TrackMenuItems(LibraryItem(LibraryKind.Track, "1", "Mysterons", artworkId = "c1"), 0, LibraryItem(LibraryKind.Album, "2", "Dummy"), Ui, itemMenu, select = {}) {}
+    }
+
+    @Test fun albumMenu() = shotMenu("album-menu") {
+        val album = LibraryItem(LibraryKind.Album, "2", "Dummy", "Portishead · 1994", artworkId = "c1", links = TrackLinks("6", "Portishead", null, "Dummy"))
+        AlbumMenuItems(album, Ui, itemMenu, select = {}) {}
     }
 
     // --- Interface settings: the page, and what its options do -----------------------------------

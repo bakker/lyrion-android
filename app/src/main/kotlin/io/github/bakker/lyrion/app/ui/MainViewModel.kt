@@ -122,7 +122,11 @@ import io.github.bakker.lyrion.core.rpc.workAlbums
 import io.github.bakker.lyrion.core.rpc.playFrom
 import io.github.bakker.lyrion.core.rpc.removeFromPlaylist
 import io.github.bakker.lyrion.core.rpc.queueTracks
-import io.github.bakker.lyrion.core.rpc.trackMore
+import io.github.bakker.lyrion.core.rpc.favoriteUrl
+import io.github.bakker.lyrion.core.rpc.isFavorite
+import io.github.bakker.lyrion.core.rpc.itemMore
+import io.github.bakker.lyrion.core.rpc.queueAlbums
+import io.github.bakker.lyrion.core.rpc.setFavorite
 import io.github.bakker.lyrion.core.rpc.queueItem
 import io.github.bakker.lyrion.core.rpc.search
 import io.github.bakker.lyrion.core.rpc.searchWorks
@@ -364,11 +368,11 @@ data class UiState(
  * For the Save queue dialog: names of the saved playlists (to pick one to overwrite), and what
  * downloading the queue would take ([estimate] null while it is worked out or when it failed).
  */
-/** What "Add to playlist" adds: a library album or track, several tracks, or one queue entry. */
+/** What "Add to playlist" adds: a library album or track, several of them, or one queue entry. */
 sealed interface PlaylistTarget {
     data class Library(val item: LibraryItem) : PlaylistTarget
     data class QueueEntry(val index: Int) : PlaylistTarget
-    data class Tracks(val items: List<LibraryItem>) : PlaylistTarget
+    data class Items(val items: List<LibraryItem>) : PlaylistTarget
 }
 
 /** The Add to playlist dialog: the saved playlists to pick from, and the name it opens on. */
@@ -1817,7 +1821,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
             val message = try {
                 val urls = when (val t = info.target) {
                     is PlaylistTarget.Library -> lms.trackUrls(t.item)
-                    is PlaylistTarget.Tracks -> t.items.flatMap { lms.trackUrls(it) }
+                    is PlaylistTarget.Items -> t.items.flatMap { lms.trackUrls(it) }
                     is PlaylistTarget.QueueEntry -> listOfNotNull(playerId?.let { lms.queueEntryUrl(it, t.index) })
                 }
                 lms.addToPlaylist(name, urls)
@@ -2071,7 +2075,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         }
     }
 
-    override fun openTrackMore(track: LibraryItem) = libraryOpen(LibraryView.Menu(track.title, trackMore(track.id)))
+    override fun openMore(item: LibraryItem) = libraryOpen(LibraryView.Menu(item.title, itemMore(item)))
+
+    override suspend fun isFavorite(album: LibraryItem): Boolean = try {
+        client?.isFavorite(favoriteUrl(album)) == true
+    } catch (e: IOException) {
+        false
+    }
+
+    override fun setFavorite(album: LibraryItem, on: Boolean) {
+        val lms = client ?: return
+        viewModelScope.launch {
+            val message = try {
+                lms.setFavorite(album, on)
+                if (on) "Added to favorites" else "Removed ${album.title} from favorites"
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Favorites command failed", e)
+                "Could not do that: ${e.message}"
+            }
+            _state.update { it.copy(libraryMessage = message) }
+        }
+    }
 
     override fun rateLibraryTrack(track: LibraryItem, stars: Int) = libraryCommand("Rating a track") { lms, player ->
         lms.rate(player, track.id, stars)
@@ -2083,10 +2107,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         if (stars == 0) "Removed the rating of ${track.title}" else "Rated ${track.title} $stars ${if (stars == 1) "star" else "stars"}"
     }
 
-    override fun queueTracks(tracks: List<LibraryItem>, play: Boolean, shuffle: Boolean) {
-        val what = if (tracks.size == 1) tracks.first().title else "${tracks.size} tracks"
+    override fun queueItems(items: List<LibraryItem>, play: Boolean, shuffle: Boolean) {
+        val what = if (items.size == 1) items.first().title else "${items.size} ${if (items.all { it.kind == LibraryKind.Album }) "albums" else "tracks"}"
         if (state.value.isOffline || client == null) {
-            val onPhone = tracks.mapNotNull(::downloadedTracks).flatten()
+            val onPhone = items.mapNotNull(::downloadedTracks).flatten()
             if (onPhone.isEmpty()) {
                 _state.update { it.copy(libraryMessage = "$what: not on this phone") }
                 return
@@ -2096,8 +2120,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
             _state.update { it.copy(libraryMessage = if (play) "Playing $what on this phone" else "Added $what to the queue") }
             return
         }
-        libraryCommand("Queueing selected tracks") { lms, player ->
-            lms.queueTracks(player, tracks.map { it.id }, play, shuffle)
+        libraryCommand("Queueing $what") { lms, player ->
+            if (items.all { it.kind == LibraryKind.Album }) lms.queueAlbums(player, items, play, shuffle)
+            else lms.queueTracks(player, items.map { it.id }, play, shuffle)
             if (play) "Playing $what" else "Added $what to the queue"
         }
     }

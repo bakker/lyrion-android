@@ -50,6 +50,8 @@ data class LibraryItem(
     /** 0 to 100, as LMS stores it. */
     val rating: Int? = null,
     val links: TrackLinks? = null,
+    /** An album's id at its online service, e.g. "spotify:album:xyz". */
+    val extId: String? = null,
 ) {
     /** lms-material's badge for this album; [groupDiscs] is LMS's "group discs" preference ([LmsClient.groupDiscs]). */
     fun grouping(groupDiscs: Boolean): AlbumGrouping =
@@ -57,7 +59,7 @@ data class LibraryItem(
         else AlbumGrouping.of(discCount, groupCount, contiguousGroups, groupDiscs, ofWork)
 }
 
-/** What a track's "Go to artist" and "Go to release" open. */
+/** What "Go to artist" and "Go to release" of a track or album open. */
 data class TrackLinks(val artistId: String?, val artist: String?, val albumId: String?, val album: String?)
 
 /**
@@ -88,8 +90,8 @@ enum class AlbumGrouping {
     }
 }
 
-/** What lms-material asks for per album: q disc count, 2 group count, E external (service) id. */
-internal const val ALBUM_TAGS = "tags:alyjq2E"
+/** What lms-material asks for per album: q disc count, 2 group count, E external (service) id, S artist id. */
+internal const val ALBUM_TAGS = "tags:alyjq2ES"
 
 /** What a track in a list is shown with. */
 internal const val TRACK_TAGS = "tags:aAdtcJElyiRse" + TrackText.TAGS
@@ -263,8 +265,40 @@ suspend fun LmsClient.removeFromPlaylist(playlistId: String, tracks: Map<Int, St
     tracks.keys.sortedDescending().forEach { request(null, "playlists", "edit", "cmd:delete", "playlist_id:$playlistId", "index:$it") }
 }
 
-/** lms-material's "More" of a track: LMS's own list of its details and what plugins add. */
-fun trackMore(trackId: String) = SbCommand(listOf("trackinfo", "items"), listOf("track_id:$trackId", "menu:1"))
+/** Plays or appends several albums, one after the other; [shuffle] as in [queueTracks]. */
+suspend fun LmsClient.queueAlbums(playerId: String, albums: List<LibraryItem>, play: Boolean, shuffle: Boolean = false) {
+    if (shuffle) request(playerId, "playlist", "shuffle", 1)
+    albums.forEachIndexed { i, album -> queueItem(playerId, album, if (play && i == 0) QueueAction.Play else QueueAction.Add) }
+}
+
+/** lms-material's "More" of a track or album: LMS's own list of its details and what plugins add. */
+fun itemMore(item: LibraryItem) =
+    if (item.kind == LibraryKind.Album) SbCommand(listOf("albuminfo", "items"), listOf("album_id:${item.id}", "menu:1"))
+    else SbCommand(listOf("trackinfo", "items"), listOf("track_id:${item.id}", "menu:1"))
+
+/** How lms-material names an album in Favorites: by title and artist, as ids change with a rescan. */
+fun favoriteUrl(album: LibraryItem): String = album.extId ?: buildString {
+    append("db:album.title=").append(encodeUriComponent(album.title))
+    album.links?.artist?.let { append("&contributor.name=").append(encodeUriComponent(it)) }
+}
+
+/** JavaScript's encodeURIComponent, so the address is the one lms-material stores and looks for. */
+private fun encodeUriComponent(s: String): String = java.net.URLEncoder.encode(s, "UTF-8")
+    .replace("+", "%20").replace("%21", "!").replace("%27", "'").replace("%28", "(").replace("%29", ")").replace("%7E", "~")
+
+suspend fun LmsClient.isFavorite(url: String): Boolean =
+    (request(null, "favorites", "exists", url)["exists"] as? JsonPrimitive)?.contentOrNull == "1"
+
+/** Adds [album] to Favorites or takes it out, as lms-material does. */
+suspend fun LmsClient.setFavorite(album: LibraryItem, on: Boolean) {
+    val url = favoriteUrl(album)
+    if (!on) {
+        request(null, "favorites", "delete", "url:$url")
+    } else if (!isFavorite(url)) {
+        val icon = album.artworkId?.let { "icon:music/$it/cover" }
+        request(null, *listOfNotNull("favorites", "add", "url:$url", "title:${album.title}", "type:audio", "hasitems:1", icon).toTypedArray())
+    }
+}
 
 object Library {
     /** Cover URL for an [LibraryItem.artworkId], resized by the server. */
@@ -303,6 +337,8 @@ object Library {
                     a.str("compilation") == "1" && (a.str("release_type") ?: "ALBUM").equals("ALBUM", true) -> "COMPILATION"
                     else -> a.str("release_type")?.uppercase()
                 },
+                links = links(a),
+                extId = a.str("extid"),
             )
         },
         total = r.int("count") ?: 0,

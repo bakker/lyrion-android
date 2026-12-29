@@ -12,6 +12,10 @@ import io.github.bakker.lyrion.core.rpc.artists
 import io.github.bakker.lyrion.core.rpc.browse
 import io.github.bakker.lyrion.core.rpc.groupDiscs
 import io.github.bakker.lyrion.core.rpc.queueItem
+import io.github.bakker.lyrion.core.rpc.LibraryItem
+import io.github.bakker.lyrion.core.rpc.favoriteUrl
+import io.github.bakker.lyrion.core.rpc.queueAlbums
+import io.github.bakker.lyrion.core.rpc.setFavorite
 import io.github.bakker.lyrion.core.rpc.search
 import io.github.bakker.lyrion.core.rpc.workAlbums
 import kotlinx.coroutines.test.runTest
@@ -71,7 +75,7 @@ class LibraryTest {
         reply("""{"count":1,"albums_loop":[{"id":77,"album":"Dummy","artist":"Portishead"}]}""")
         val random = client.browse(BrowseCategory.RandomReleases)
         assertEquals("Dummy", random.items.single().title)
-        assertEquals(listOf("albums", "0", "300", "sort:random", "tags:alyjq2E"), sent().second)
+        assertEquals(listOf("albums", "0", "300", "sort:random", "tags:alyjq2ES"), sent().second)
 
         reply("""{"count":1,"artists_loop":[{"id":5,"artist":"Pink Floyd"}]}""")
         client.browse(BrowseCategory.AlbumArtists)
@@ -134,5 +138,35 @@ class LibraryTest {
         reply("{}")
         client.queueItem("player1", r.albums.single(), QueueAction.Add)
         assertEquals("player1" to listOf("playlistcontrol", "cmd:add", "album_id:77"), sent())
+    }
+
+    @Test
+    fun favoritesAnAlbumAsLmsMaterialDoes() = runTest {
+        reply("""{"count":1,"albums_loop":[{"id":7,"album":"What's Up? (Live)","artist":"4 Non Blondes","artist_id":"3","artwork_track_id":"ab"}]}""")
+        val album = client.albums().items.single()
+        assertEquals("3", album.links?.artistId)
+        val url = "db:album.title=What's%20Up%3F%20(Live)&contributor.name=4%20Non%20Blondes"
+        assertEquals(url, favoriteUrl(album))
+        assertEquals("spotify:album:x", favoriteUrl(album.copy(extId = "spotify:album:x")))
+        sent()
+        reply("""{"exists":0}""")
+        reply("{}")
+        client.setFavorite(album, true)
+        assertEquals(listOf("favorites", "exists", url), sent().second)
+        assertEquals(listOf("favorites", "add", "url:$url", "title:What's Up? (Live)", "type:audio", "hasitems:1", "icon:music/ab/cover"), sent().second)
+        reply("{}")
+        client.setFavorite(album, false)
+        assertEquals(listOf("favorites", "delete", "url:$url"), sent().second)
+    }
+
+    @Test
+    fun queuesSeveralAlbums() = runTest {
+        repeat(3) { reply("{}") }
+        val albums = listOf("1", "2").map { LibraryItem(LibraryKind.Album, it, "") }
+        client.queueAlbums("p", albums, play = true, shuffle = true)
+        assertEquals(
+            listOf(listOf("playlist", "shuffle", "1"), listOf("playlistcontrol", "cmd:load", "album_id:1"), listOf("playlistcontrol", "cmd:add", "album_id:2")),
+            List(3) { sent().second },
+        )
     }
 }
