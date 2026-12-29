@@ -204,6 +204,8 @@ object AdvancedSearch {
                     artworkId = t.str("coverid"),
                     duration = t.str("duration")?.toDoubleOrNull(),
                     service = Library.service(t.str("extid")),
+                    rating = t.str("rating")?.toDoubleOrNull()?.toInt(),
+                    links = Library.links(t),
                 )
             },
         )

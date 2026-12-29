@@ -10,6 +10,9 @@
 
 package io.github.bakker.lyrion.app.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
@@ -47,6 +50,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
@@ -71,10 +75,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import io.github.bakker.lyrion.core.car.Ratings
 import io.github.bakker.lyrion.core.rpc.BrowseCategory
 import io.github.bakker.lyrion.core.rpc.BrowseMode
 import io.github.bakker.lyrion.core.rpc.ExtraPage
@@ -128,6 +135,25 @@ fun LibraryContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
     val libraryPage = view == LibraryView.Home || view == LibraryView.MyMusic()
     val libraries = state.libraries.orEmpty()
     val libraryName = libraries.firstOrNull { it.id == state.libraryId && !it.isAll }?.name
+    val tracks = (if (state.searchResults != null) state.searchResults.tracks else state.libraryItems).orEmpty()
+    val ids = remember(tracks) { tracks.map { it.id } }
+    // Places in the list, so a list that changed starts without a selection.
+    val selection = remember(view, ids) { TrackSelection(tracks) }
+    BackHandler(enabled = selection.rows.isNotEmpty()) { selection.rows = emptySet() }
+    var rating by remember { mutableStateOf<LibraryItem?>(null) }
+    var picture by remember { mutableStateOf<LibraryItem?>(null) }
+    var removing by remember { mutableStateOf<Map<Int, LibraryItem>?>(null) }
+    val playlist = (view as? LibraryView.PlaylistTracks)?.playlist.takeIf { !state.isOffline }
+    val menu = TrackMenu(
+        selection,
+        onServer = !state.isOffline && view != LibraryView.Downloads && view !is LibraryView.Downloaded,
+        canRate = state.canRate,
+        discs = remember(ids) { tracks.mapNotNull { it.disc }.distinct().size },
+        rate = { rating = it },
+        showPicture = { picture = it },
+        remove = if (playlist != null) { { index, track -> removing = mapOf(index to track) } } else null,
+    )
+    selection.canRemove = playlist != null
     PlayerShell(
         state,
         ui,
@@ -135,7 +161,7 @@ fun LibraryContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
         bottomBar = { BrowseBar(state, ui, cover, PlayerTab.Browse) },
         backdrop = Backdrop.Browse,
     ) {
-        SubToolbar(
+        if (selection.rows.isNotEmpty()) SelectionToolbar(selection, ui) { removing = it } else SubToolbar(
             view.heading,
             subtitle = if (libraryPage) libraryName else null,
             onBack = if (state.libraryStack.size <= 1) null else ui::libraryBack,
@@ -168,15 +194,15 @@ fun LibraryContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
             when (view) {
                 LibraryView.Home -> LibraryHome(state, ui)
                 is LibraryView.MyMusic -> MyMusic(state, ui, view)
-                is LibraryView.Query -> if (view.query.command == "albums") AlbumGrid(state, ui) else ItemList(state, ui, view)
-                is LibraryView.Search, is LibraryView.AdvancedSearchResults -> SearchResultsList(state, ui)
-                is LibraryView.Category -> if (view.category.showsAlbums) AlbumGrid(state, ui) else ItemList(state, ui, view)
+                is LibraryView.Query -> if (view.query.command == "albums") AlbumGrid(state, ui) else ItemList(state, ui, view, menu)
+                is LibraryView.Search, is LibraryView.AdvancedSearchResults -> SearchResultsList(state, ui, menu)
+                is LibraryView.Category -> if (view.category.showsAlbums) AlbumGrid(state, ui) else ItemList(state, ui, view, menu)
                 is LibraryView.Albums, is LibraryView.WorkAlbums -> AlbumGrid(state, ui, view)
-                LibraryView.Downloads -> DownloadsList(state, ui)
+                LibraryView.Downloads -> DownloadsList(state, ui, menu)
                 is LibraryView.Menu -> SlimBrowseList(state, ui, view)
                 LibraryView.Extras -> ExtrasList(state, ui)
                 LibraryView.RandomMixes -> RandomMixList(state, ui)
-                else -> ItemList(state, ui, view)
+                else -> ItemList(state, ui, view, menu)
             }
             if (libraryPage && home == LibraryView.Home && settings.browseSearch) {
                 FloatingActionButton(
@@ -194,6 +220,26 @@ fun LibraryContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
                 )
             }
         }
+    }
+    rating?.let { track -> RatingDialog(track, onDismiss = { rating = null }) { ui.rateLibraryTrack(track, it); rating = null } }
+    picture?.let { track ->
+        Dialog(onDismissRequest = { picture = null }) {
+            Cover(ui.coverUrl(track, 1024), ui.artworkAuthHeader(), Modifier.fillMaxWidth().aspectRatio(1f).clickable { picture = null })
+        }
+    }
+    removing?.let { gone ->
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            text = { Text(gone.values.singleOrNull()?.let { "Remove '${it.title}'?" } ?: "Remove the selected items?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    playlist?.let { ui.removeFromPlaylist(it, gone) }
+                    selection.rows = emptySet()
+                    removing = null
+                }) { Text("Remove") }
+            },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
+        )
     }
     if (savingLibrary) {
         SaveVirtualLibraryDialog(onDismiss = { savingLibrary = false }) { name ->
@@ -736,7 +782,7 @@ private fun AlbumTile(item: LibraryItem, ui: PlayerUi, groupDiscs: Boolean) {
 }
 
 @Composable
-private fun ItemList(state: UiState, ui: PlayerUi, view: LibraryView) {
+private fun ItemList(state: UiState, ui: PlayerUi, view: LibraryView, menu: TrackMenu) {
     val items = state.libraryItems
     if (items == null) {
         Text("Loading…", Modifier.padding(16.dp))
@@ -765,12 +811,12 @@ private fun ItemList(state: UiState, ui: PlayerUi, view: LibraryView) {
             }
         }
         if (items.isEmpty()) item { Text("Nothing here.", Modifier.padding(16.dp)) }
-        libraryRows(items, ui, list = header?.first)
+        libraryRows(items, ui, menu, list = header?.first)
     }
 }
 
 @Composable
-private fun SearchResultsList(state: UiState, ui: PlayerUi) {
+private fun SearchResultsList(state: UiState, ui: PlayerUi, menu: TrackMenu) {
     val r = state.searchResults
     if (r == null) {
         Text("Searching…", Modifier.padding(16.dp))
@@ -781,14 +827,14 @@ private fun SearchResultsList(state: UiState, ui: PlayerUi) {
         return
     }
     LazyColumn(Modifier.fillMaxSize()) {
-        section("Artists", r.artists, ui)
-        section("Albums", r.albums, ui)
-        section("Works", r.works, ui)
-        section("Tracks", r.tracks, ui)
+        section("Artists", r.artists, ui, menu)
+        section("Albums", r.albums, ui, menu)
+        section("Works", r.works, ui, menu)
+        section("Tracks", r.tracks, ui, menu)
     }
 }
 
-private fun LazyListScope.section(name: String, items: List<LibraryItem>, ui: PlayerUi) {
+private fun LazyListScope.section(name: String, items: List<LibraryItem>, ui: PlayerUi, menu: TrackMenu) {
     if (items.isEmpty()) return
     item {
         Text(
@@ -797,17 +843,21 @@ private fun LazyListScope.section(name: String, items: List<LibraryItem>, ui: Pl
             modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
         )
     }
-    libraryRows(items, ui)
+    libraryRows(items, ui, menu)
 }
 
 /** [list] is the album or playlist these are the tracks of, if they are. */
-private fun LazyListScope.libraryRows(items: List<LibraryItem>, ui: PlayerUi, list: LibraryItem? = null) {
-    items(items, key = { "${it.kind}-${it.id}" }) { item -> LibraryRow(item, ui, list) }
+private fun LazyListScope.libraryRows(items: List<LibraryItem>, ui: PlayerUi, menu: TrackMenu, list: LibraryItem? = null) {
+    // A playlist can hold a track twice.
+    val repeats = list?.kind == LibraryKind.Playlist
+    itemsIndexed(items, key = { i, it -> "${it.kind}-${it.id}" + if (repeats) "-$i" else "" }) { i, item -> LibraryRow(item, i, ui, menu, list) }
 }
 
 @Composable
-private fun LibraryRow(item: LibraryItem, ui: PlayerUi, list: LibraryItem?) {
+private fun LibraryRow(item: LibraryItem, index: Int, ui: PlayerUi, trackMenu: TrackMenu, list: LibraryItem?) {
     var menu by remember { mutableStateOf(false) }
+    val selection = trackMenu.selection
+    val selecting = selection.rows.isNotEmpty() && item.kind == LibraryKind.Track
     val settings = LocalInterface.current
     val prefix = item.trackNumber?.let { "$it. " }.orEmpty()
     // "Show artist context, etc.": "by Artist from Album"; inside an album its name goes without saying.
@@ -820,7 +870,14 @@ private fun LibraryRow(item: LibraryItem, ui: PlayerUi, list: LibraryItem?) {
     } else {
         null
     }
-    val leading: (@Composable () -> Unit)? = if (item.kind == LibraryKind.Artist || item.kind == LibraryKind.Genre || item.kind == LibraryKind.Year) {
+    val leading: (@Composable () -> Unit)? = if (selecting) {
+        {
+            val on = index in selection.rows
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                Icon(if (on) LmsIcons.CheckBox else LmsIcons.CheckBoxOutline, contentDescription = if (on) "Selected" else "Not selected")
+            }
+        }
+    } else if (item.kind == LibraryKind.Artist || item.kind == LibraryKind.Genre || item.kind == LibraryKind.Year) {
         null
     } else {
         {
@@ -835,7 +892,7 @@ private fun LibraryRow(item: LibraryItem, ui: PlayerUi, list: LibraryItem?) {
         supportingContent = supporting,
         leadingContent = leading,
         trailingContent = {
-            Row {
+            if (selection.rows.isEmpty()) Row {
                 if (item.kind != LibraryKind.Artist && item.kind != LibraryKind.Work) {
                     // A track's Play asks the same as a tap on it: only this track, or the rest of the album too.
                     val play = { if (item.kind == LibraryKind.Track) menu = true else ui.queueLibraryItem(item, QueueAction.Play) }
@@ -852,7 +909,7 @@ private fun LibraryRow(item: LibraryItem, ui: PlayerUi, list: LibraryItem?) {
                         }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             if (item.kind == LibraryKind.Track) {
-                                TrackMenuItems(item, list, ui) { menu = false }
+                                TrackMenuItems(item, index, list, ui, trackMenu) { menu = false }
                             } else {
                                 AddToPlaylistMenuItem(item, ui) { menu = false }
                             }
@@ -862,27 +919,141 @@ private fun LibraryRow(item: LibraryItem, ui: PlayerUi, list: LibraryItem?) {
             }
         },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        // As lms-material: a tapped track asks what to do with it, anything else opens.
-        modifier = Modifier.clickable { if (item.kind == LibraryKind.Track) menu = true else ui.libraryTap(item) },
+        // As lms-material: a tapped track asks what to do with it, anything else opens. While
+        // tracks are being selected, a tap selects.
+        modifier = Modifier.clickable {
+            when {
+                selecting -> selection.toggle(index)
+                item.kind == LibraryKind.Track -> menu = true
+                selection.rows.isEmpty() -> ui.libraryTap(item)
+            }
+        },
     )
 }
 
-/** lms-material's menu of a track, in its order; [list] is the album or playlist it was opened from. */
+/** The tracks picked with "Select", by their place in [tracks]; none means not selecting. */
+internal class TrackSelection(private val tracks: List<LibraryItem>) {
+    var rows by mutableStateOf(emptySet<Int>())
+    /** They are in a saved playlist, which they can be removed from. */
+    var canRemove = false
+
+    val picked: Map<Int, LibraryItem> get() = rows.sorted().associateWith { tracks[it] }
+
+    fun toggle(row: Int) {
+        rows = if (row in rows) rows - row else rows + row
+    }
+
+    fun invert() {
+        rows = tracks.indices.filter { tracks[it].kind == LibraryKind.Track && it !in rows }.toSet()
+    }
+}
+
+/** What a track's menu needs to know of the page it is on. */
+internal class TrackMenu(
+    val selection: TrackSelection,
+    /** The list comes from the server, so what only the server can do is offered. */
+    val onServer: Boolean,
+    val canRate: Boolean,
+    val discs: Int,
+    val rate: (LibraryItem) -> Unit,
+    val showPicture: (LibraryItem) -> Unit,
+    val remove: ((Int, LibraryItem) -> Unit)?,
+)
+
+/** lms-material's menu of a track, in its order; [list] is the album or playlist it was opened from, at [index]. */
 @Composable
-internal fun TrackMenuItems(track: LibraryItem, list: LibraryItem?, ui: PlayerUi, close: () -> Unit) {
+internal fun TrackMenuItems(track: LibraryItem, index: Int, list: LibraryItem?, ui: PlayerUi, menu: TrackMenu, close: () -> Unit) {
     @Composable
     fun entry(text: String, icon: ImageVector, action: () -> Unit) = DropdownMenuItem(
         text = { Text(text) },
         leadingIcon = { Icon(icon, contentDescription = null) },
         onClick = { close(); action() },
     )
+    val context = LocalContext.current
     entry("Play now", LmsIcons.PlayCircleOutline) { ui.queueLibraryItem(track, QueueAction.Play) }
-    if (list?.kind == LibraryKind.Album) entry("Play release starting at track", LmsIcons.Album) { ui.playFrom(list, track) }
+    if (list?.kind == LibraryKind.Album) {
+        entry("Play release starting at track", LmsIcons.Album) { ui.playFrom(list, track) }
+        if (menu.onServer && menu.discs > 1) entry("Play disc starting at track", LmsIcons.AlbumMulti) { ui.playFrom(list, track, discOnly = true) }
+    }
     entry("Play next", LmsIcons.PlayNext) { ui.queueLibraryItem(track, QueueAction.PlayNext) }
     if (list?.kind == LibraryKind.Playlist) entry("Play starting at track", LmsIcons.PlaylistPlay) { ui.playFrom(list, track) }
     entry("Append to queue", LmsIcons.AddCircleOutline) { ui.queueLibraryItem(track, QueueAction.Add) }
     HorizontalDivider()
+    val links = track.links?.takeIf { menu.onServer }
+    if (list?.kind != LibraryKind.Album && links != null) {
+        if (links.artistId != null) {
+            entry("Go to artist", LmsIcons.Artist) { ui.libraryOpen(LibraryView.Albums(links.artistId, links.artist)) }
+        }
+        links.albumId?.let { id ->
+            val album = LibraryItem(LibraryKind.Album, id, links.album.orEmpty(), links.artist, track.artworkId)
+            entry("Go to release", LmsIcons.Album) { ui.libraryOpen(LibraryView.Tracks(album)) }
+        }
+    }
     AddToPlaylistMenuItem(track, ui, close)
+    if (menu.onServer && menu.canRate) entry("Set rating", LmsIcons.Stars) { menu.rate(track) }
+    menu.remove?.let { remove -> entry("Remove", LmsIcons.RemoveCircleOutline) { remove(index, track) } }
+    entry("Select", LmsIcons.CheckBoxOutline) { menu.selection.toggle(index) }
+    entry("Copy details", LmsIcons.ContentCopy) {
+        val text = listOfNotNull(track.title, track.subtitle).joinToString(" ")
+        context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(track.title, text))
+    }
+    if (track.artworkId != null) entry("Show image", LmsIcons.Expand) { menu.showPicture(track) }
+    if (menu.onServer) entry("More", LmsIcons.More) { ui.openTrackMore(track) }
+}
+
+/** lms-material's toolbar while tracks are selected; every action ends the selection. */
+@Composable
+internal fun SelectionToolbar(selection: TrackSelection, ui: PlayerUi, onRemove: (Map<Int, LibraryItem>) -> Unit) {
+    val picked = selection.picked.values.toList()
+    @Composable
+    fun button(text: String, icon: ImageVector, ends: Boolean = true, action: () -> Unit) =
+        IconButton(onClick = { action(); if (ends) selection.rows = emptySet() }, modifier = Modifier.size(40.dp)) { Icon(icon, contentDescription = text) }
+    Row(
+        Modifier.fillMaxWidth().background(LocalChrome.current.subBar.copy(alpha = 0.6f)).height(64.dp).padding(start = 16.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Select multiple items", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val seconds = picked.sumOf { it.duration ?: 0.0 }
+                val style = MaterialTheme.typography.bodyMedium
+                Text("${picked.size}", style = style)
+                Icon(LmsIcons.CheckBox, contentDescription = "selected", modifier = Modifier.padding(horizontal = 4.dp).size(16.dp))
+                if (seconds > 0) Text(formatTime(seconds), style = style, maxLines = 1)
+            }
+        }
+        if (selection.canRemove) button("Remove all selected items", LmsIcons.RemoveCircleOutline, ends = false) { onRemove(selection.picked) }
+        button("Add to playlist", LmsIcons.PlaylistAdd) { ui.prepareAddToPlaylist(PlaylistTarget.Tracks(picked)) }
+        button("Append selection to queue", LmsIcons.AddCircleOutline) { ui.queueTracks(picked, play = false) }
+        button("Play selection shuffled", LmsIcons.PlayShuffle) { ui.queueTracks(picked, play = true, shuffle = true) }
+        button("Play selection", LmsIcons.PlayCircleOutline) { ui.queueTracks(picked, play = true) }
+        button("Invert selection", LmsIcons.InvertSelect, ends = false) { selection.invert() }
+        button("Cancel", LmsIcons.Cancel) {}
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+}
+
+/** lms-material's "Set rating": an unrated track starts at three stars. */
+@Composable
+internal fun RatingDialog(track: LibraryItem, onDismiss: () -> Unit, onRate: (Int) -> Unit) {
+    var stars by remember { mutableStateOf(Ratings.stars(track.rating ?: 0).takeIf { it > 0 } ?: 3) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Set rating") },
+        text = {
+            Column {
+                Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                RatingStars(stars * 20, enabled = true) { stars = it }
+            }
+        },
+        confirmButton = {
+            Row {
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+                TextButton(onClick = { onRate(0) }) { Text("Remove") }
+                TextButton(onClick = { onRate(stars) }) { Text("Apply") }
+            }
+        },
+    )
 }
 
 @Composable
@@ -902,7 +1073,7 @@ private fun Cover(url: String?, authHeader: String?, modifier: Modifier) {
  * buttons play it on the chosen player (on the phone when that is the offline player).
  */
 @Composable
-private fun DownloadsList(state: UiState, ui: PlayerUi) {
+private fun DownloadsList(state: UiState, ui: PlayerUi, menu: TrackMenu) {
     val items = state.libraryItems
     if (items == null) {
         Text("Loading…", Modifier.padding(16.dp))
@@ -919,7 +1090,7 @@ private fun DownloadsList(state: UiState, ui: PlayerUi) {
                 )
             }
         }
-        libraryRows(items, ui)
+        libraryRows(items, ui, menu)
         item { Spacer(Modifier.height(88.dp)) }
     }
 }

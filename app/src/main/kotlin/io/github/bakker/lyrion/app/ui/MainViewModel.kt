@@ -120,8 +120,12 @@ import io.github.bakker.lyrion.core.rpc.albums
 import io.github.bakker.lyrion.core.rpc.browse
 import io.github.bakker.lyrion.core.rpc.workAlbums
 import io.github.bakker.lyrion.core.rpc.playFrom
+import io.github.bakker.lyrion.core.rpc.removeFromPlaylist
+import io.github.bakker.lyrion.core.rpc.queueTracks
+import io.github.bakker.lyrion.core.rpc.trackMore
 import io.github.bakker.lyrion.core.rpc.queueItem
 import io.github.bakker.lyrion.core.rpc.search
+import io.github.bakker.lyrion.core.rpc.searchWorks
 import io.github.bakker.lyrion.core.rpc.clearQueue
 import io.github.bakker.lyrion.core.rpc.moveInQueue
 import io.github.bakker.lyrion.core.rpc.next
@@ -359,10 +363,11 @@ data class UiState(
  * For the Save queue dialog: names of the saved playlists (to pick one to overwrite), and what
  * downloading the queue would take ([estimate] null while it is worked out or when it failed).
  */
-/** What "Add to playlist" adds: a library album or track, or one queue entry. */
+/** What "Add to playlist" adds: a library album or track, several tracks, or one queue entry. */
 sealed interface PlaylistTarget {
     data class Library(val item: LibraryItem) : PlaylistTarget
     data class QueueEntry(val index: Int) : PlaylistTarget
+    data class Tracks(val items: List<LibraryItem>) : PlaylistTarget
 }
 
 /** The Add to playlist dialog: the saved playlists to pick from, and the name it opens on. */
@@ -1805,6 +1810,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
             val message = try {
                 val urls = when (val t = info.target) {
                     is PlaylistTarget.Library -> lms.trackUrls(t.item)
+                    is PlaylistTarget.Tracks -> t.items.flatMap { lms.trackUrls(it) }
                     is PlaylistTarget.QueueEntry -> listOfNotNull(playerId?.let { lms.queueEntryUrl(it, t.index) })
                 }
                 lms.addToPlaylist(name, urls)
@@ -2026,7 +2032,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         }
     }
 
-    override fun playFrom(list: LibraryItem, track: LibraryItem) {
+    override fun playFrom(list: LibraryItem, track: LibraryItem, discOnly: Boolean) {
         val lms = client
         if (state.value.isOffline || lms == null) {
             if (!playDownloaded(list, track)) queueLibraryItem(track, QueueAction.Play)
@@ -2048,13 +2054,70 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
                     return@launch
                 }
                 AppLog.i(TAG, "Playing a ${list.kind} from track ${index + 1}")
-                lms.playFrom(id, list, index, track.id)
+                lms.playFrom(id, list, index, track.id, discOnly)
                 _state.update { it.copy(libraryMessage = "Playing ${list.title} from ${track.title}") }
                 fetchStatus(id)
             } catch (e: IOException) {
                 AppLog.w(TAG, "Playing from a track failed", e)
                 _state.update { it.copy(libraryMessage = "Could not do that: ${e.message}") }
             }
+        }
+    }
+
+    override fun openTrackMore(track: LibraryItem) = libraryOpen(LibraryView.Menu(track.title, trackMore(track.id)))
+
+    override fun rateLibraryTrack(track: LibraryItem, stars: Int) = libraryCommand("Rating a track") { lms, player ->
+        lms.rate(player, track.id, stars)
+        fun rated(items: List<LibraryItem>) = items.map { if (it.kind == LibraryKind.Track && it.id == track.id) it.copy(rating = stars * 20) else it }
+        shownLists.entries.forEach { it.setValue(rated(it.value)) }
+        _state.update { s ->
+            s.copy(libraryItems = s.libraryItems?.let(::rated), searchResults = s.searchResults?.let { it.copy(tracks = rated(it.tracks)) })
+        }
+        if (stars == 0) "Removed the rating of ${track.title}" else "Rated ${track.title} $stars ${if (stars == 1) "star" else "stars"}"
+    }
+
+    override fun queueTracks(tracks: List<LibraryItem>, play: Boolean, shuffle: Boolean) {
+        val what = if (tracks.size == 1) tracks.first().title else "${tracks.size} tracks"
+        if (state.value.isOffline || client == null) {
+            val onPhone = tracks.mapNotNull(::downloadedTracks).flatten()
+            if (onPhone.isEmpty()) {
+                _state.update { it.copy(libraryMessage = "$what: not on this phone") }
+                return
+            }
+            if (!state.value.isOffline) openOffline()
+            if (play) app.offlinePlayer.play(if (shuffle) onPhone.shuffled() else onPhone) else app.offlinePlayer.add(onPhone)
+            _state.update { it.copy(libraryMessage = if (play) "Playing $what on this phone" else "Added $what to the queue") }
+            return
+        }
+        libraryCommand("Queueing selected tracks") { lms, player ->
+            lms.queueTracks(player, tracks.map { it.id }, play, shuffle)
+            if (play) "Playing $what" else "Added $what to the queue"
+        }
+    }
+
+    override fun removeFromPlaylist(playlist: LibraryItem, tracks: Map<Int, LibraryItem>) = libraryCommand("Removing from a playlist") { lms, _ ->
+        try {
+            lms.removeFromPlaylist(playlist.id, tracks.mapValues { it.value.id })
+        } finally {
+            // Also when it failed: the list on show may be an old one.
+            if (isShowing(LibraryView.PlaylistTracks(playlist))) loadLibrary(LibraryView.PlaylistTracks(playlist))
+        }
+        "Removed ${if (tracks.size == 1) tracks.values.first().title else "${tracks.size} tracks"} from ${playlist.title}"
+    }
+
+    /** Runs [block] for the selected player, and shows the message it returns or why it failed. */
+    private fun libraryCommand(what: String, block: suspend (LmsClient, String) -> String) {
+        val lms = client ?: return
+        val id = state.value.selectedPlayerId ?: return
+        viewModelScope.launch {
+            val message = try {
+                AppLog.i(TAG, what)
+                block(lms, id).also { fetchStatus(id) }
+            } catch (e: IOException) {
+                AppLog.w(TAG, "$what failed", e)
+                "Could not do that: ${e.message}"
+            }
+            _state.update { it.copy(libraryMessage = message) }
         }
     }
 
@@ -2151,7 +2214,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
             }
             if (view is LibraryView.Search) {
                 try {
-                    _state.update { it.copy(searchResults = lms.search(view.term, perKind = 500)) }
+                    val works = try {
+                        lms.searchWorks(view.term, 500)
+                    } catch (e: IOException) {
+                        emptyList() // LMS 8 has no works.
+                    }
+                    val found = lms.search(view.term, perKind = 500).copy(works = works)
+                    if (isShowing(view)) _state.update { it.copy(searchResults = found) }
                 } catch (e: IOException) {
                     AppLog.w(TAG, "Library request failed", e)
                     _state.update { it.copy(libraryItems = emptyList(), libraryMessage = "Could not load: ${e.message}") }

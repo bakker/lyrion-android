@@ -403,6 +403,16 @@ class ScreenshotTest {
         )
     }
 
+    /** While tracks of a playlist are selected, at its fullest. */
+    @Test fun trackSelection() = shot("track-selection") {
+        androidx.compose.material3.Surface(color = androidx.compose.material3.MaterialTheme.colorScheme.background) {
+            val selection = TrackSelection(List(3) { LibraryItem(LibraryKind.Track, "$it", "Mysterons", duration = 306.0) })
+            selection.canRemove = true
+            selection.rows = setOf(0, 2)
+            SelectionToolbar(selection, Ui) {}
+        }
+    }
+
     /** The menu of a tapped track (Robolectric captures no menu windows), as in an album. */
     @Test fun trackMenu() = shot("track-menu") {
         androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.padding(24.dp)) {
@@ -412,9 +422,11 @@ class ScreenshotTest {
             ) {
                 androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.width(300.dp)) {
                     TrackMenuItems(
-                        LibraryItem(LibraryKind.Track, "1", "Mysterons"),
+                        LibraryItem(LibraryKind.Track, "1", "Mysterons", artworkId = "c1"),
+                        0,
                         LibraryItem(LibraryKind.Album, "2", "Dummy"),
                         Ui,
+                        TrackMenu(TrackSelection(emptyList()), onServer = true, canRate = true, discs = 2, rate = {}, showPicture = {}, remove = null),
                     ) {}
                 }
             }

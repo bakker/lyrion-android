@@ -3,6 +3,7 @@ package io.github.bakker.lyrion.core
 import io.github.bakker.lyrion.core.library.LibraryCache
 import io.github.bakker.lyrion.core.rpc.LibraryItem
 import io.github.bakker.lyrion.core.rpc.LibraryKind
+import io.github.bakker.lyrion.core.rpc.TrackLinks
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -14,7 +15,7 @@ class LibraryCacheTest {
     private val dir = Files.createTempDirectory("library").toFile()
     private val items = listOf(
         LibraryItem(LibraryKind.Album, "12", "Kind of Blue", "Miles Davis", artworkId = "ab12"),
-        LibraryItem(LibraryKind.Track, "7", "So What", duration = 562.5, trackNumber = 1),
+        LibraryItem(LibraryKind.Track, "7", "So What", duration = 562.5, trackNumber = 1, disc = 2, rating = 80, links = TrackLinks("5", "Miles Davis", "12", null)),
         LibraryItem(LibraryKind.Work, "3", "Goldberg \"Variations\"", composerId = "44"),
         LibraryItem(LibraryKind.Album, "13", "Bach: Cantatas", service = "spotify", discCount = 3, groupCount = 4, contiguousGroups = false, ofWork = true),
     )

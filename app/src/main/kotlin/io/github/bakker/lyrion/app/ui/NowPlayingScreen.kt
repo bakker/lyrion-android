@@ -298,7 +298,7 @@ private fun forwardIcon(seconds: Int): ImageVector = when (seconds) {
  * of a one-star track takes it away; [enabled] only when the server can store ratings.
  */
 @Composable
-private fun RatingStars(rating: Int, enabled: Boolean, onRate: (Int) -> Unit) {
+internal fun RatingStars(rating: Int, enabled: Boolean, onRate: (Int) -> Unit) {
     val halves = Math.round(rating / 10f)
     Row(Modifier.padding(top = 4.dp).semantics { contentDescription = "Rating: ${halves / 2f} of 5 stars" }) {
         (1..5).forEach { star ->
