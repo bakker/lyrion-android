@@ -129,6 +129,8 @@ import io.github.bakker.lyrion.core.rpc.Pin
 import io.github.bakker.lyrion.core.rpc.RandomMixSettings
 import io.github.bakker.lyrion.core.rpc.LibraryItem
 import io.github.bakker.lyrion.core.rpc.QueueAction
+import io.github.bakker.lyrion.core.rpc.QueueSort
+import io.github.bakker.lyrion.core.rpc.QueueTransfer
 import io.github.bakker.lyrion.core.ui.ColourUsage
 import io.github.bakker.lyrion.core.ui.InterfaceSettings
 import io.github.bakker.lyrion.core.ui.NowPlayingBar
@@ -222,6 +224,13 @@ interface PlayerUi {
     fun removeFromQueueAt(index: Int)
     fun moveQueueItem(from: Int, to: Int)
     fun clearWholeQueue()
+
+    /** The rest of lms-material's queue menu. */
+    fun transferQueueTo(playerId: String, how: QueueTransfer) = Unit
+    fun sortWholeQueue(by: QueueSort, single: Boolean) = Unit
+    fun removeDuplicatesFromQueue() = Unit
+    fun addUrlToQueue(url: String, action: QueueAction) = Unit
+    fun toggleQueueView() = Unit
 
     /** Save queue (lms-material's): load what the dialog shows, then save, optionally downloading. */
     fun prepareSaveQueue() = Unit

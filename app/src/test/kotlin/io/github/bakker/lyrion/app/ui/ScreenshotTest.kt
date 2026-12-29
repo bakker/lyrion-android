@@ -96,6 +96,22 @@ class ScreenshotTest {
 
     @Test fun queue() = shot("queue") { QueueContent(playing.copy(screen = Screen.Queue), Ui, greenCover) }
 
+    @Test fun queueByRelease() = shot("queue-by-release", settings = InterfaceSettings(queueAlbumStyle = true)) {
+        QueueContent(playing.copy(screen = Screen.Queue), Ui, greenCover)
+    }
+
+    @Test fun queueMenu() = shotMenu("queue-menu") {
+        QueueMenuItems(online = true, tracks = 9, otherPlayers = true, byRelease = false, {}, {}, {}, {}, {}) {}
+    }
+
+    @Test fun queueSort() = shotMenu("queue-sort") { SortChoices(canRate = true) { _, _ -> } }
+
+    @Test fun queueSearch() = shot("queue-search") {
+        androidx.compose.material3.Surface(color = androidx.compose.material3.MaterialTheme.colorScheme.background) {
+            QueueSearchBar("portis", found = true, {}, {}, {})
+        }
+    }
+
     /** The Save queue dialog's body (Robolectric captures no dialog windows), over the queue. */
     @Test fun saveQueue() = shot("save-queue") {
         androidx.compose.foundation.layout.Box {

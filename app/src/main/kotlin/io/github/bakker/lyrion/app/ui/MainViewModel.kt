@@ -113,6 +113,12 @@ import io.github.bakker.lyrion.core.model.ShuffleMode
 import io.github.bakker.lyrion.core.rpc.playerSettings
 import io.github.bakker.lyrion.core.rpc.LibraryKind
 import io.github.bakker.lyrion.core.rpc.QueueAction
+import io.github.bakker.lyrion.core.rpc.transferQueue
+import io.github.bakker.lyrion.core.rpc.sortQueue
+import io.github.bakker.lyrion.core.rpc.removeQueueDuplicates
+import io.github.bakker.lyrion.core.rpc.queueUrl
+import io.github.bakker.lyrion.core.rpc.QueueTransfer
+import io.github.bakker.lyrion.core.rpc.QueueSort
 import io.github.bakker.lyrion.core.rpc.QueuePage
 import io.github.bakker.lyrion.core.rpc.SearchResults
 import io.github.bakker.lyrion.core.rpc.albumTracks
@@ -1578,6 +1584,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
 
     override fun clearWholeQueue() {
         if (!offline { it.clear() }) queueCommand { clearQueue(it) }
+    }
+
+    override fun toggleQueueView() = changeInterface { it.copy(queueAlbumStyle = !it.queueAlbumStyle) }
+
+    override fun sortWholeQueue(by: QueueSort, single: Boolean) = queueCommand { sortQueue(it, by, single) }
+
+    override fun addUrlToQueue(url: String, action: QueueAction) = queueCommand { queueUrl(it, url, action) }
+
+    override fun removeDuplicatesFromQueue() = queueCommand { id ->
+        val gone = removeQueueDuplicates(id)
+        showQueueMessage(if (gone == 0) "No duplicates found" else "Removed $gone ${if (gone == 1) "duplicate" else "duplicates"}")
+    }
+
+    /** As lms-material, the player the queue went to becomes the selected one. */
+    override fun transferQueueTo(playerId: String, how: QueueTransfer) {
+        val lms = client ?: return
+        val from = state.value.selectedPlayerId ?: return
+        val name = state.value.status?.players?.firstOrNull { it.id == playerId }?.name.orEmpty()
+        viewModelScope.launch {
+            try {
+                lms.transferQueue(from, playerId, how)
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Transferring the queue failed", e)
+                showQueueMessage("Could not do that: ${e.message}")
+                return@launch
+            }
+            if (state.value.selectedPlayerId == from) openPlayer(playerId)
+            if (state.value.screen == Screen.Queue) loadQueue()
+            if (how == QueueTransfer.Copy) showQueueMessage("Queue copied to '$name'")
+        }
+    }
+
+    private fun showQueueMessage(message: String) {
+        _state.update { it.copy(queueMessage = message) }
+        viewModelScope.launch {
+            delay(4000)
+            _state.update { if (it.queueMessage == message) it.copy(queueMessage = null) else it }
+        }
     }
 
     /** Opens the Save queue dialog: loads the playlist names and estimates the download. */

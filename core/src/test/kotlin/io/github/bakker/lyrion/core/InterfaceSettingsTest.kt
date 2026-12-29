@@ -42,7 +42,7 @@ class InterfaceSettingsTest {
             hiddenHome = setOf(HomeItem.Apps, HomeItem.Radio), disabledModes = setOf("myMusicYears"), groupMyMusic = false,
             nowPlayingTrackNumber = true, swipeTrack = true, swipeVolume = true, skipBack = 5, skipForward = 15, clock = false,
             nowPlayingBackdrop = false, nowPlayingFull = false, techInfo = true, nowPlayingContext = true, queueAutoScroll = false,
-            queueTrackNumber = false, queueThreeLines = false, queueBackdrop = false, queueContext = true, infoBackdrop = false,
+            queueTrackNumber = false, queueThreeLines = false, queueBackdrop = false, queueContext = true, queueAlbumStyle = true, infoBackdrop = false,
             screensaver = Screensaver.WebPage, screensaverUrl = "https://example.org", screensaverRefresh = 7,
             screensaverNowPlaying = true, drawerShortcuts = true,
         )

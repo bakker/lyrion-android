@@ -88,6 +88,13 @@ ICONS = {
     "ShuffleOff": ("svg", "shuffle-off"),
     "ShuffleAlbums": ("svg", "shuffle-albums"),
     "QueueClear": ("svg", "queue-clear"),
+    # The queue's menu (js/actions.js)
+    "CurrentTrack": ("svg", "current-track"),
+    "AddStream": ("svg", "add-stream"),
+    "SwapHoriz": ("icon", "action/swap_horiz"),
+    "Sort": ("icon", "content/sort"),
+    "RemoveDuplicates": ("svg", "remove-duplicates"),
+    "TextSearch": ("svg", "text-search"),
     "VolumeDown": ("icon", "av/volume_down"),
     # Drawer settings (js/navdrawer.js)
     "AppSettings": ("svg", "app-settings"),

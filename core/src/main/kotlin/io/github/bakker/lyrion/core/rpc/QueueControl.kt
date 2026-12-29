@@ -49,6 +49,62 @@ suspend fun LmsClient.removeFromQueue(playerId: String, index: Int) { request(pl
 suspend fun LmsClient.moveInQueue(playerId: String, from: Int, to: Int) { request(playerId, "playlist", "move", from, to) }
 suspend fun LmsClient.clearQueue(playerId: String) { request(playerId, "playlist", "clear") }
 
+/** lms-material's "Transfer queue to another player"; its plugin does the work on the server. */
+enum class QueueTransfer(val mode: String, val title: String) {
+    Copy("copy", "Copy the queue to"),
+    Move("move", "Move the queue to"),
+    Swap("swap", "Swap the queue with"),
+}
+
+suspend fun LmsClient.transferQueue(from: String, to: String, how: QueueTransfer) {
+    val r = request(null, "material-skin", "transferqueue", "from:$from", "to:$to", "mode:${how.mode}")
+    (r["error"] as? JsonPrimitive)?.contentOrNull?.let { throw java.io.IOException(it) }
+}
+
+/** The orders lms-material's plugin can sort the queue in, by its numbers; ties go by [then]. */
+enum class QueueSort(val code: Int, val title: String, val then: String, val needsRating: Boolean = false) {
+    Reverse(0, "Reverse", "Reverse current order"),
+    Random(1, "Random", "Shuffle list"),
+    AlbumArtist(2, "Album artist", "...then release, disc no., track no."),
+    Artist(3, "Artist", "...then release, disc no., track no."),
+    Release(4, "Release", "...then album artist, disc no., track no."),
+    Title(5, "Title", BY_ARTIST),
+    Genre(6, "Genre", BY_ARTIST),
+    Year(7, "Year", BY_ARTIST),
+    Composer(8, "Composer", "...then release, disc no., track no."),
+    Conductor(9, "Conductor", "...then release, disc no., track no."),
+    Band(10, "Band", "...then release, disc no., track no."),
+    Added(11, "Date added", BY_ARTIST),
+    LastPlayed(12, "Date last played", BY_ARTIST),
+    Rating(13, "Rating", BY_ARTIST, needsRating = true),
+    PlayCount(14, "Play count", BY_ARTIST),
+}
+
+private const val BY_ARTIST = "...then album artist, release, disc no., track no."
+
+/** [single]: by that one field only, tracks that are equal in it keep their order. */
+suspend fun LmsClient.sortQueue(playerId: String, by: QueueSort, single: Boolean) {
+    request(playerId, "material-skin-client", "sort-queue", "order:${by.code + if (single) 100 else 0}")
+}
+
+/** Removes tracks that come back in the queue, as [QueueControl.duplicates] finds them; returns how many. */
+suspend fun LmsClient.removeQueueDuplicates(playerId: String): Int {
+    val gone = QueueControl.duplicates(queue(playerId, 0, 10_000, withDuration = false).items)
+    // From the end, so the places of the others stay the same.
+    if (gone.isNotEmpty()) request(playerId, "material-skin-client", "remove-queue", "indexes:" + gone.sortedDescending().joinToString(","))
+    return gone.size
+}
+
+/** Plays, appends or inserts a stream or file by its address. */
+suspend fun LmsClient.queueUrl(playerId: String, url: String, action: QueueAction) {
+    val command = when (action) {
+        QueueAction.Play -> "play"
+        QueueAction.Add -> "add"
+        QueueAction.PlayNext -> "insert"
+    }
+    request(playerId, "playlist", command, url)
+}
+
 /**
  * Saves the queue as the playlist [name] (overwriting one with that name), as lms-material's Save
  * queue does. Returns the playlist's id.
@@ -57,6 +113,39 @@ suspend fun LmsClient.saveQueue(playerId: String, name: String): String =
     QueueControl.parseSave(request(playerId, "playlist", "save", name))
 
 object QueueControl {
+    /** The places of tracks that came before in the queue: the same track, or the same title and artist, as lms-material. */
+    fun duplicates(items: List<QueueItem>): List<Int> {
+        val seen = mutableSetOf<String>()
+        return items.filter { (_, t) ->
+            val name = "n:" + t.title.lowercase() + "-" + t.artist.orEmpty().lowercase()
+            val newName = seen.add(name)
+            val newId = t.id?.let { seen.add("i:$it") } ?: true
+            !newName || !newId
+        }.map { it.index }
+    }
+
+    /** The next place in [items] after (or before) position [from] whose title, artist or album has [term]; goes round. */
+    fun find(items: List<QueueItem>, term: String, from: Int, backwards: Boolean = false): Int? {
+        val wanted = term.trim().lowercase()
+        if (wanted.isEmpty() || items.isEmpty()) return null
+        val step = if (backwards) -1 else 1
+        return (1..items.size).map { Math.floorMod(from + it * step, items.size) }.firstOrNull { i ->
+            val t = items[i].track
+            listOfNotNull(t.title, t.artist, t.albumArtist, t.album).joinToString(" ").lowercase().contains(wanted)
+        }
+    }
+
+    /** Runs of tracks from one release, for lms-material's album view of the queue. */
+    fun releases(items: List<QueueItem>): List<List<QueueItem>> {
+        fun key(t: io.github.bakker.lyrion.core.model.Track) = t.albumId ?: (t.album.orEmpty() + "\n" + (t.albumArtist ?: t.artist.orEmpty()))
+        val runs = mutableListOf<MutableList<QueueItem>>()
+        for (item in items) {
+            val last = runs.lastOrNull()
+            if (last != null && !item.track.isRemote && key(last.last().track) == key(item.track)) last += item else runs += mutableListOf(item)
+        }
+        return runs
+    }
+
     fun parseDuration(r: JsonObject): Double? =
         (r["playlist duration"] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()?.takeIf { it > 0 }
 
