@@ -10,11 +10,7 @@
 
 package io.github.bakker.lyrion.app.ui
 
-import android.content.ActivityNotFoundException
-import android.content.Intent
-import android.os.Build
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -22,7 +18,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -45,26 +40,20 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
-import io.github.bakker.lyrion.app.BuildConfig
 import io.github.bakker.lyrion.app.R
 import io.github.bakker.lyrion.core.model.Player
 import io.github.bakker.lyrion.app.remote.RemoteMode
@@ -316,102 +305,6 @@ private fun PlayerRow(player: Player, onClick: () -> Unit, onTogglePower: () -> 
 }
 
 @Composable
-fun BugReportScreen(state: UiState, vm: MainViewModel) {
-    val context = LocalContext.current
-    var title by rememberSaveable { mutableStateOf(if (state.reportCrash != null) "App crashed" else "") }
-    var description by rememberSaveable { mutableStateOf("") }
-    var includeLog by rememberSaveable { mutableStateOf(true) }
-    val (report, redactor) = remember(title, description, includeLog, state.reportCrash) {
-        vm.buildReport(title, description, includeLog)
-    }
-    val preview = remember(report, redactor) { report.toMarkdown(redactor) }
-
-    Scaffold(
-        topBar = {
-            AppTopBar(
-                title = { Text("Report a bug") },
-                navigationIcon = { TextButton(onClick = vm::closeBugReport) { Text("Back") } },
-            )
-        },
-    ) { padding ->
-        Column(
-            Modifier.padding(padding).fillMaxSize().imePadding().verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                "Reports go to the project's public GitHub page. Server addresses, user names, " +
-                    "passwords and device IDs are removed. Check the preview before sending.",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            OutlinedTextField(
-                value = title,
-                onValueChange = { title = it },
-                label = { Text("Short summary") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = description,
-                onValueChange = { description = it },
-                label = { Text("What happened, and what did you expect?") },
-                minLines = 4,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Include the app's recent log", Modifier.weight(1f))
-                Switch(checked = includeLog, onCheckedChange = { includeLog = it })
-            }
-            Text("Preview", style = MaterialTheme.typography.titleMedium)
-            Surface(
-                tonalElevation = 2.dp,
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
-            ) {
-                Text(
-                    preview,
-                    fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.verticalScroll(rememberScrollState())
-                        .horizontalScroll(rememberScrollState()).padding(12.dp),
-                )
-            }
-            Button(
-                onClick = {
-                    val url = vm.issueUrl(report, redactor)
-                    try {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
-                        vm.reportSent()
-                    } catch (_: ActivityNotFoundException) {
-                        // No browser: fall through to sharing.
-                    }
-                },
-                enabled = title.isNotBlank(),
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Open as GitHub issue") }
-            OutlinedButton(
-                onClick = {
-                    val send = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_SUBJECT, "[${context.getString(R.string.app_name)}] " + title)
-                        putExtra(Intent.EXTRA_TEXT, preview)
-                    }
-                    context.startActivity(Intent.createChooser(send, "Send report"))
-                    vm.reportSent()
-                },
-                enabled = title.isNotBlank(),
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Share or e-mail instead") }
-            Text(
-                "Version ${BuildConfig.VERSION_NAME}",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.align(Alignment.CenterHorizontally),
-            )
-        }
-    }
-}
-
-@Composable
 fun SettingsScreen(
     state: UiState,
     vm: MainViewModel,
@@ -536,7 +429,7 @@ fun SettingsScreen(
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             ListItem(
                 headlineContent = { Text("Report a bug") },
-                supportingContent = { Text("Opens a prefilled GitHub issue with the app's recent log.") },
+                supportingContent = { Text("Opens a prefilled GitHub issue with the app's recent log. You can add screenshots.") },
                 modifier = Modifier.clickable { vm.openBugReport() },
             )
             DeveloperSection(state, vm)

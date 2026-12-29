@@ -29,6 +29,7 @@ import io.github.bakker.lyrion.core.rpc.groupDiscs
 import io.github.bakker.lyrion.core.rpc.serverStatusUpdates
 import kotlinx.coroutines.flow.flow
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.bakker.lyrion.app.AppLog
@@ -160,6 +161,7 @@ import io.github.bakker.lyrion.core.rpc.saveAsVirtualLibrary
 import io.github.bakker.lyrion.core.rpc.virtualLibraries
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import java.io.File
 import java.io.IOException
 import io.github.bakker.lyrion.core.library.LibraryCache
 import kotlinx.coroutines.Dispatchers
@@ -245,6 +247,10 @@ data class UiState(
     val pendingCrash: String? = null,
     /** Crash text attached to the bug report being written, if the user chose to report it. */
     val reportCrash: String? = null,
+    /** Screenshots added to the bug report being written: the app's own copies. */
+    val reportScreenshots: List<File> = emptyList(),
+    /** Why a screenshot could not be added. */
+    val reportMessage: String? = null,
     /** Player shown on the now playing screen. */
     val selectedPlayerId: String? = null,
     val playerStatus: PlayerStatus? = null,
@@ -404,7 +410,7 @@ data class WebSettingsPage(
     val kind: String = if (isPlayer) "player" else "server",
 )
 
-class MainViewModel(application: Application) : AndroidViewModel(application), PlayerUi, PlayerManagerUi, InformationUi, InterfaceUi {
+class MainViewModel(application: Application) : AndroidViewModel(application), PlayerUi, PlayerManagerUi, InformationUi, InterfaceUi, BugReportUi {
     private val app = application as LyrionApp
     private val _state = MutableStateFlow(
         UiState(
@@ -810,8 +816,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
 
     fun openBugReport(includeCrash: Boolean = false) {
         _state.update {
-            it.copy(screen = Screen.BugReport, reportCrash = if (includeCrash) it.pendingCrash else null)
+            it.copy(
+                screen = Screen.BugReport,
+                reportCrash = if (includeCrash) it.pendingCrash else null,
+                reportScreenshots = emptyList(),
+                reportMessage = null,
+            )
         }
+        viewModelScope.launch(Dispatchers.IO) { screenshots.deleteOld() }
     }
 
     fun dismissCrash() {
@@ -819,7 +831,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         _state.update { it.copy(pendingCrash = null) }
     }
 
-    fun closeBugReport() {
+    private val screenshots = ReportScreenshots(application)
+
+    override fun addScreenshots(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val added = uris.mapNotNull { screenshots.import(it) }
+            _state.update {
+                it.copy(
+                    reportScreenshots = (it.reportScreenshots + added).take(ReportScreenshots.MAX),
+                    reportMessage = if (added.size < uris.size) "A picture could not be opened." else null,
+                )
+            }
+        }
+    }
+
+    override fun removeScreenshot(file: File) {
+        _state.update { it.copy(reportScreenshots = it.reportScreenshots - file, reportMessage = null) }
+        file.delete()
+    }
+
+    override suspend fun saveScreenshotsToGallery(): Boolean = screenshots.saveToGallery(state.value.reportScreenshots)
+
+    override fun closeBugReport() {
         _state.update {
             it.copy(
                 screen = when {
@@ -832,7 +866,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
     }
 
     /** Builds the report the user reviews. Secrets (host, user, password) are redacted. */
-    fun buildReport(title: String, description: String, includeLog: Boolean): Pair<BugReport, Redactor> {
+    override fun buildReport(title: String, description: String, includeLog: Boolean): Pair<BugReport, Redactor> {
         val s = state.value
         val report = BugReport(
             title = title,
@@ -840,6 +874,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
             environment = EnvironmentCollector.collect(app, s.status),
             log = if (includeLog) AppLog.buffer.snapshot() else emptyList(),
             crash = s.reportCrash,
+            screenshots = s.reportScreenshots.size,
         )
         val secrets = listOfNotNull(
             s.server?.host, s.server?.username, s.server?.password, s.server?.name,
@@ -848,11 +883,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         return report to Redactor(secrets)
     }
 
-    fun issueUrl(report: BugReport, redactor: Redactor): String =
+    override fun issueUrl(report: BugReport, redactor: Redactor): String =
         report.gitHubIssueUrl(BuildConfig.ISSUE_REPO, redactor).first
 
     /** Called once the user has sent or shared a report; the form closes, as after any send. */
-    fun reportSent() {
+    override fun reportSent() {
         if (state.value.reportCrash != null) dismissCrash()
         _state.update { it.copy(reportCrash = null) }
         closeBugReport()

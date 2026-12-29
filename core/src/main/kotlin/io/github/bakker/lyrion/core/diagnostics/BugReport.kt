@@ -33,10 +33,27 @@ data class BugReport(
     val environment: EnvironmentInfo,
     val log: List<String> = emptyList(),
     val crash: String? = null,
+    /** How many screenshots the user added. The pictures themselves travel outside the text. */
+    val screenshots: Int = 0,
 ) {
-    fun toMarkdown(redactor: Redactor = Redactor(), maxLogLines: Int = 200): String = buildString {
+    /**
+     * [screenshotsAttached] is true when the pictures go along with the text (share, e-mail). A
+     * GitHub link can't carry them, so there the user gets a note on where to add them; it is an
+     * HTML comment, which doesn't show in the issue.
+     */
+    fun toMarkdown(
+        redactor: Redactor = Redactor(),
+        maxLogLines: Int = 200,
+        screenshotsAttached: Boolean = true,
+    ): String = buildString {
         appendLine("### What happened")
         appendLine(description.ifBlank { "_No description given._" })
+        if (screenshots > 0) {
+            val count = if (screenshots == 1) "1 screenshot" else "$screenshots screenshots"
+            appendLine()
+            appendLine("### Screenshots")
+            appendLine(if (screenshotsAttached) "_$count attached._" else "<!-- Add your $count here, with the attach button below. -->")
+        }
         appendLine()
         appendLine("### Environment")
         with(environment) {
@@ -87,16 +104,16 @@ data class BugReport(
         }
 
         var logLines = log.size
-        var url = build(copy(log = log.takeLast(logLines)).toMarkdown(redactor, logLines))
+        var url = build(copy(log = log.takeLast(logLines)).toMarkdown(redactor, logLines, screenshotsAttached = false))
         while (url.length > maxUrlLength && logLines > 0) {
             logLines = if (logLines > 20) logLines * 2 / 3 else logLines - 5
             logLines = logLines.coerceAtLeast(0)
-            url = build(copy(log = log.takeLast(logLines)).toMarkdown(redactor, logLines))
+            url = build(copy(log = log.takeLast(logLines)).toMarkdown(redactor, logLines, screenshotsAttached = false))
         }
         if (url.length > maxUrlLength) {
             // Still too long (huge crash or description): cut the crash text too.
             val shortCrash = crash?.take(1500)?.plus("\n… (truncated)")
-            url = build(copy(log = emptyList(), crash = shortCrash).toMarkdown(redactor, 0))
+            url = build(copy(log = emptyList(), crash = shortCrash).toMarkdown(redactor, 0, screenshotsAttached = false))
         }
         return url to (logLines < log.size || url.length > maxUrlLength)
     }

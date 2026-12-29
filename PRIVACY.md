@@ -20,7 +20,10 @@ Off by default. When you turn it on, the app joins your Tailscale network as its
 - LMS version and the models of your players (for example "SqueezeLite", "Squeezebox Touch")
 - Connection type (Wi-Fi, mobile data, VPN)
 - Optionally, the app's own recent log (never other apps' logs)
+- Optionally, screenshots you pick yourself. The app sees only the pictures you pick, and passes on a copy without the photo's hidden details, such as location
 
 ### What is removed before sending
 
-IP addresses, your server's host name, user name and password, MAC addresses (player IDs), e-mail addresses and Tailscale host names are replaced with placeholders such as `<ip>`. Please still check the preview, since free text you type yourself is sent as written.
+IP addresses, your server's host name, user name and password, MAC addresses (player IDs), e-mail addresses and Tailscale host names are replaced with placeholders such as `<ip>`. Please still check the preview, since free text you type yourself is sent as written, and screenshots are sent as they are.
+
+GitHub accepts pictures only on its own page. So when you open a report with screenshots as a GitHub issue, the app saves copies of them in your gallery (Pictures/LyrAMP), and you attach them there yourself.
