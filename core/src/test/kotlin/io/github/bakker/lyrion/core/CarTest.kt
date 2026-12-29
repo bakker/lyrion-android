@@ -150,6 +150,19 @@ class CarTest {
     }
 
     @Test
+    fun splitsARequestUnlessSomethingIsCalledThat() = runTest {
+        val dummy = item(LibraryKind.Album, "Dummy", "Portishead · 1994")
+        val mention = item(LibraryKind.Track, "Tribute", "Someone · Else")
+        val none = SearchResults(emptyList(), emptyList(), emptyList())
+        // The whole phrase turns up in some comment: the album is still what was meant.
+        val phrase = none.copy(tracks = listOf(mention))
+        assertEquals(dummy, VoiceSearch.find("Dummy by Portishead") { if (it == "Dummy") none.copy(albums = listOf(dummy)) else phrase })
+        assertEquals(mention, VoiceSearch.find("Dummy by Portishead") { if (it == "Dummy") none else phrase })
+        val stand = item(LibraryKind.Track, "Stand by Me", "Ben E. King")
+        assertEquals(stand, VoiceSearch.find("stand by me") { none.copy(tracks = listOf(stand)) })
+    }
+
+    @Test
     fun readsFavorites() {
         val (folder, artist, radio) = Favorite.parse(
             json(

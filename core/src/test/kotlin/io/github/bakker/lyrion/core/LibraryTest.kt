@@ -121,16 +121,15 @@ class LibraryTest {
 
     @Test
     fun searchesAndQueues() = runTest {
-        reply(
-            """{"contributors_loop":[{"contributor_id":6,"contributor":"Portishead"}],
-               "albums_loop":[{"album_id":77,"album":"Dummy","artist":"Portishead"}],
-               "tracks_loop":[{"track_id":2,"track":"Sour Times"}]}""",
-        )
+        reply("""{"count":1,"artists_loop":[{"id":6,"artist":"Portishead"}]}""")
+        reply("""{"count":1,"albums_loop":[{"id":77,"album":"Dummy","artist":"Portishead"}]}""")
+        reply("""{"count":1,"titles_loop":[{"id":2,"title":"Sour Times","artist":"Portishead","album":"Dummy"}]}""")
         val r = client.search("porti")
         assertEquals("Portishead", r.artists.single().title)
         assertEquals("77", r.albums.single().id)
         assertEquals("Sour Times", r.tracks.single().title)
-        assertTrue(sent().second.contains("term:porti"))
+        assertEquals("Portishead · Dummy", r.tracks.single().subtitle)
+        repeat(3) { assertTrue(sent().second.contains("search:porti")) }
 
         reply("{}")
         client.queueItem("player1", r.albums.single(), QueueAction.Add)

@@ -2151,7 +2151,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
             }
             if (view is LibraryView.Search) {
                 try {
-                    _state.update { it.copy(searchResults = lms.search(view.term)) }
+                    _state.update { it.copy(searchResults = lms.search(view.term, perKind = 500)) }
                 } catch (e: IOException) {
                     AppLog.w(TAG, "Library request failed", e)
                     _state.update { it.copy(libraryItems = emptyList(), libraryMessage = "Could not load: ${e.message}") }
