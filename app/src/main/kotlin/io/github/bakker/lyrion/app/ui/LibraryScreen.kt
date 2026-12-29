@@ -837,7 +837,11 @@ private fun LibraryRow(item: LibraryItem, ui: PlayerUi, list: LibraryItem?) {
         trailingContent = {
             Row {
                 if (item.kind != LibraryKind.Artist && item.kind != LibraryKind.Work) {
-                    TextButton(onClick = { ui.queueLibraryItem(item, QueueAction.Play) }) { Text("Play") }
+                    // In an album or playlist the rest follows; the menu's Play now plays only this track.
+                    val play = {
+                        if (list != null && item.kind == LibraryKind.Track) ui.playFrom(list, item) else ui.queueLibraryItem(item, QueueAction.Play)
+                    }
+                    TextButton(onClick = play) { Text("Play") }
                 }
                 TextButton(onClick = { ui.queueLibraryItem(item, QueueAction.Add) }) { Text("Add") }
                 if (item.kind == LibraryKind.Track || item.kind == LibraryKind.Playlist || item.kind == LibraryKind.Album) {
