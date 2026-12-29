@@ -2047,6 +2047,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
                     queueLibraryItem(track, QueueAction.Play)
                     return@launch
                 }
+                AppLog.i(TAG, "Playing a ${list.kind} from track ${index + 1}")
                 lms.playFrom(id, list, index, track.id)
                 _state.update { it.copy(libraryMessage = "Playing ${list.title} from ${track.title}") }
                 fetchStatus(id)
@@ -2101,6 +2102,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         val id = state.value.selectedPlayerId ?: return
         viewModelScope.launch {
             try {
+                AppLog.i(TAG, "Queueing one ${item.kind}: $action")
                 lms.queueItem(id, item, action)
                 val msg = when (action) {
                     QueueAction.Play -> "Playing ${item.title}"
