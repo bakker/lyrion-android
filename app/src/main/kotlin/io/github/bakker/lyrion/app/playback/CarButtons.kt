@@ -42,6 +42,8 @@ class CarButtons(
     private val scope: CoroutineScope,
     private val session: MediaSession,
     private val hub: PlaybackHub,
+    /** The rating button is an option, off by default. */
+    private val showRating: () -> Boolean,
     private val refresh: suspend () -> Unit,
 ) {
     private var client: LmsClient? = null
@@ -67,9 +69,9 @@ class CarButtons(
     fun update() {
         val s = status
         val on = hub.carConnected.value && !hub.offline.value && s != null
-        if (on) askForRatings()
+        if (on && showRating()) askForRatings()
         val buttons = if (!on) emptyList() else buildList {
-            rateable(s)?.let { add(Triple(RATE, "Rating", STARS[Ratings.stars(s.currentTrack?.rating ?: 0)])) }
+            if (showRating()) rateable(s)?.let { add(Triple(RATE, "Rating", STARS[Ratings.stars(s.currentTrack?.rating ?: 0)])) }
             add(Triple(POWER, "Power", if (s.isPoweredOn) R.drawable.ic_car_power_on else R.drawable.ic_car_power_off))
             if (s.queueLength > 0) {
                 add(Triple(SHUFFLE, "Shuffle", if (s.shuffle == ShuffleMode.Off) R.drawable.ic_car_shuffle_off else R.drawable.ic_car_shuffle))

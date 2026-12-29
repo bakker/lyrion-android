@@ -310,6 +310,7 @@ data class UiState(
     val carAlbumPlays: Boolean = false,
     val carUnplayed: Boolean = true,
     val carRediscover: Boolean = false,
+    val carRating: Boolean = false,
     val carIgnoreConnectPlay: Boolean = false,
     /** Hidden developer options, and the poor network they simulate. */
     val developerOptions: Boolean = false,
@@ -424,6 +425,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
             carAlbumPlays = app.settings.carAlbumPlays,
             carUnplayed = app.settings.carUnplayed,
             carRediscover = app.settings.carRediscover,
+            carRating = app.settings.carRating,
             carIgnoreConnectPlay = app.settings.carIgnoreConnectPlay,
             developerOptions = app.settings.developerOptions,
             simulatedNetwork = app.settings.simulatedNetwork,
@@ -1088,6 +1090,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application), P
         app.settings.carUnplayed = shown
         _state.update { it.copy(carUnplayed = shown) }
         app.playback.carSettingsChanges.value++
+    }
+
+    fun setCarRating(shown: Boolean) {
+        app.settings.carRating = shown
+        _state.update { it.copy(carRating = shown) }
     }
 
     fun setCarRediscover(shown: Boolean) {

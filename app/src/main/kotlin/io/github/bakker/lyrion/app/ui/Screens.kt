@@ -497,6 +497,7 @@ fun SettingsScreen(
                 onAlbumPlays = vm::setCarAlbumPlays,
                 onUnplayed = vm::setCarUnplayed,
                 onRediscover = vm::setCarRediscover,
+                onRating = vm::setCarRating,
                 onIgnoreConnectPlay = vm::setCarIgnoreConnectPlay,
             )
             HorizontalDivider(Modifier.padding(vertical = 8.dp))

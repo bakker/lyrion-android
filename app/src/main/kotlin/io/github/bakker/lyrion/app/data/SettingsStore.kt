@@ -211,6 +211,11 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean(KEY_CAR_REDISCOVER, false)
         set(value) = prefs.edit { putBoolean(KEY_CAR_REDISCOVER, value) }
 
+    /** A rating button on Now Playing in the car. */
+    var carRating: Boolean
+        get() = prefs.getBoolean(KEY_CAR_RATING, false)
+        set(value) = prefs.edit { putBoolean(KEY_CAR_RATING, value) }
+
     /** Android Auto: ignore the "play" some cars send by themselves just after connecting. */
     var carIgnoreConnectPlay: Boolean
         get() = prefs.getBoolean(KEY_CAR_IGNORE_PLAY, false)
@@ -222,6 +227,7 @@ class SettingsStore(context: Context) {
         const val KEY_CAR_ALBUM_PLAYS = "car_album_plays"
         const val KEY_CAR_UNPLAYED = "car_unplayed"
         const val KEY_CAR_REDISCOVER = "car_rediscover"
+        const val KEY_CAR_RATING = "car_rating"
         const val KEY_CAR_IGNORE_PLAY = "car_ignore_connect_play"
         const val KEY_LIBRARY = "virtual_library"
         const val KEY_PINNED_HOME = "pinned_home"
