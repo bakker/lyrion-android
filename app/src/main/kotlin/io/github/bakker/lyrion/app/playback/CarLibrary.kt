@@ -326,8 +326,7 @@ class CarLibrary(
 
     /** What a spoken request means, or null when nothing was found. */
     suspend fun voiceSearch(lms: LmsClient, query: String): LibraryItem? {
-        val playlists = lms.playlists().items
-        return VoiceSearch.requests(query).firstNotNullOfOrNull { request -> VoiceSearch.pick(request, lms.search(request.term), playlists) }
+        return VoiceSearch.find(query, lms.playlists().items) { lms.search(it) }
     }
 
     /**

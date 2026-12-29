@@ -197,8 +197,24 @@ object VoiceSearch {
         return listOfNotNull(Request(q), split)
     }
 
-    /** An exact name first (artist, playlist, album, then track), otherwise the nearest thing found. */
-    fun pick(request: Request, results: SearchResults, playlists: List<LibraryItem> = emptyList()): LibraryItem? {
+    /**
+     * What [query] means, looked up with [search]. "Dummy by Portishead" is a title only when
+     * something is called that; its words merely turning up somewhere counts last.
+     */
+    suspend fun find(query: String, playlists: List<LibraryItem> = emptyList(), search: suspend (String) -> SearchResults): LibraryItem? {
+        val all = requests(query)
+        val whole = search(all.first().term)
+        if (all.size == 1) return pick(all.first(), whole, playlists)
+        return pick(all.first(), whole, playlists, named = true)
+            ?: pick(all.last(), search(all.last().term), playlists)
+            ?: pick(all.first(), whole, playlists)
+    }
+
+    /**
+     * An exact name first (artist, playlist, album, then track), then one that starts with it,
+     * otherwise, unless it has to be [named] so, the nearest thing found.
+     */
+    fun pick(request: Request, results: SearchResults, playlists: List<LibraryItem> = emptyList(), named: Boolean = false): LibraryItem? {
         val term = plain(request.term)
         val artist = request.artist?.let(::plain)
         fun fits(i: LibraryItem) = artist == null || plain(i.subtitle.orEmpty()).contains(artist)
@@ -209,7 +225,7 @@ object VoiceSearch {
         val ordered = artists + lists + albums + tracks
         return ordered.firstOrNull { plain(it.title) == term }
             ?: (artists + albums + tracks).firstOrNull { plain(it.title).startsWith(term) }
-            ?: tracks.firstOrNull() ?: albums.firstOrNull() ?: artists.firstOrNull()
+            ?: if (named) null else tracks.firstOrNull() ?: albums.firstOrNull() ?: artists.firstOrNull()
     }
 
     /** Lower case, without accents and punctuation. */

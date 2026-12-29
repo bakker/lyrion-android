@@ -186,8 +186,16 @@ suspend fun LmsClient.playlistTracks(playlistId: String): LibraryPage =
 suspend fun LmsClient.groupDiscs(): Boolean =
     (request(null, "pref", "groupdiscs", "?")["_p2"] as? JsonPrimitive)?.contentOrNull == "1"
 
-suspend fun LmsClient.search(term: String, perKind: Int = 30): SearchResults =
-    Library.parseSearch(request(null, "search", 0, perKind, "term:$term", "extended:1"))
+/**
+ * One search per kind, as lms-material's (js/search-field.js): LMS's own "search" command answers
+ * without the artist of an album or track. Best match first.
+ */
+suspend fun LmsClient.search(term: String, perKind: Int = 30): SearchResults = SearchResults(
+    artists = Library.parseArtists(request(null, "artists", 0, perKind, "search:$term")).items,
+    albums = Library.parseAlbums(request(null, "albums", 0, perKind, ALBUM_TAGS, "search:$term")).items,
+    tracks = Library.parseTracks(request(null, "titles", 0, perKind, TRACK_TAGS, "search:$term")).items
+        .map { t -> t.copy(subtitle = listOfNotNull(t.subtitle, t.album).joinToString(" · ").ifBlank { null }, trackNumber = null) },
+)
 
 /** Plays, appends or inserts an artist, album or track on [playerId]. */
 suspend fun LmsClient.queueItem(playerId: String, item: LibraryItem, action: QueueAction) {
@@ -318,33 +326,6 @@ object Library {
             )
         },
         total = r.int("count") ?: 0,
-    )
-
-    fun parseSearch(r: JsonObject) = SearchResults(
-        artists = r.loop("contributors_loop").mapNotNull { c ->
-            LibraryItem(LibraryKind.Artist, c.str("contributor_id") ?: return@mapNotNull null, c.str("contributor") ?: "?")
-        },
-        albums = r.loop("albums_loop").mapNotNull { a ->
-            LibraryItem(
-                LibraryKind.Album,
-                a.str("album_id") ?: return@mapNotNull null,
-                a.str("album") ?: "?",
-                subtitle = a.str("artist"),
-                artworkId = a.str("artwork_track_id") ?: a.str("artwork"),
-            )
-        },
-        tracks = r.loop("tracks_loop").mapNotNull { t ->
-            LibraryItem(
-                LibraryKind.Track,
-                t.str("track_id") ?: return@mapNotNull null,
-                t.str("track") ?: "?",
-                subtitle = listOfNotNull(t.str("artist"), t.str("album")).joinToString(" · ").ifBlank { null },
-                artworkId = t.str("coverid") ?: t.str("track_id"),
-                album = TrackText.album(t),
-                techInfo = TrackText.techInfo(t),
-                credits = TrackText.credits(t),
-            )
-        },
     )
 
     /** "spotify:album:xyz" -> "spotify", as lms-material's getEmblem reads an extid. */
