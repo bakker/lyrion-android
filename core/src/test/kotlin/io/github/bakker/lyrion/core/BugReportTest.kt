@@ -53,6 +53,17 @@ class BugReportTest {
     }
 
     @Test
+    fun screenshotsAreMentionedOnlyWhenAdded() {
+        assertFalse(BugReport("t", "d", env).toMarkdown().contains("Screenshots"))
+        val report = BugReport("t", "d", env, screenshots = 2)
+        assertTrue(report.toMarkdown().contains("_2 screenshots attached._"))
+        // A link can't carry pictures: the issue must not claim that they are attached.
+        val url = report.gitHubIssueUrl("bakker/Lyrion-android").first
+        assertFalse(url.contains("attached"))
+        assertTrue(url.contains("Add%20your%202%20screenshots%20here"))
+    }
+
+    @Test
     fun crashStoreRoundTrip() {
         val dir = Files.createTempDirectory("crash").toFile()
         val store = CrashStore(dir)

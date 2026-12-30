@@ -28,6 +28,9 @@ import coil3.asImage
 import coil3.compose.AsyncImagePreviewHandler
 import coil3.compose.LocalAsyncImagePreviewHandler
 import com.github.takahirom.roborazzi.captureRoboImage
+import io.github.bakker.lyrion.core.diagnostics.BugReport
+import io.github.bakker.lyrion.core.diagnostics.EnvironmentInfo
+import io.github.bakker.lyrion.core.diagnostics.Redactor
 import io.github.bakker.lyrion.core.model.PlayMode
 import io.github.bakker.lyrion.core.model.Player
 import io.github.bakker.lyrion.core.model.PlayerStatus
@@ -68,6 +71,7 @@ import io.github.bakker.lyrion.core.ui.NowPlayingBar
 import io.github.bakker.lyrion.core.ui.Screensaver
 import io.github.bakker.lyrion.core.ui.ThemeColour
 import io.github.bakker.lyrion.core.ui.UiTheme
+import java.io.File
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -123,6 +127,11 @@ class ScreenshotTest {
                 }
             }
         }
+    }
+
+    /** Report a bug with two screenshots added. */
+    @Test fun bugReport() = shot("bug-report") {
+        BugReportContent(playing.copy(screen = Screen.BugReport, reportScreenshots = listOf(File("/one.jpg"), File("/two.jpg"))), Ui) {}
     }
 
     /** The Add to playlist dialog's body, over the queue. */
@@ -650,7 +659,12 @@ class ScreenshotTest {
     }
 
     /** A stand-in for the view model: every action does nothing. */
-    private object Ui : PlayerUi, PlayerManagerUi, InformationUi, InterfaceUi {
+    private object Ui : PlayerUi, PlayerManagerUi, InformationUi, InterfaceUi, BugReportUi {
+        override fun buildReport(title: String, description: String, includeLog: Boolean) = BugReport(
+            title, description, EnvironmentInfo("0.1.0", "beta", "Android 17 (API 37)", "Samsung SM-S918B", "9.2.0", listOf("SqueezeLite"), "Wi-Fi"),
+            screenshots = 2,
+        ) to Redactor()
+        override fun issueUrl(report: BugReport, redactor: Redactor) = ""
         override fun closeSettings() = Unit
         override fun setWallpaperColours(enabled: Boolean) = Unit
         override fun changeInterface(change: (InterfaceSettings) -> InterfaceSettings) = Unit

@@ -32,7 +32,7 @@ LMS has no built-in remote access. The app can reach your server through **Tails
 
 ## Reporting bugs
 
-Use **Report a bug** in the app: it collects version and device details and the app's recent log, lets you review and edit everything, and opens a prefilled GitHub issue. Personal details are removed first; see [PRIVACY.md](PRIVACY.md). You can also [open an issue](../../issues/new/choose) directly.
+Use **Report a bug** in the app: it collects version and device details and the app's recent log, lets you add screenshots and review and edit everything, and opens a prefilled GitHub issue. Personal details are removed first; see [PRIVACY.md](PRIVACY.md). You can also [open an issue](../../issues/new/choose) directly.
 
 ## Building
 
