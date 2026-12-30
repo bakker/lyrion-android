@@ -825,8 +825,12 @@ private fun AlbumTile(items: List<LibraryItem>, index: Int, ui: PlayerUi, itemMe
             overflow = TextOverflow.Ellipsis,
         )
         if (!selecting) Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { ui.queueLibraryItem(item, QueueAction.Play) }) { Text("Play") }
-            TextButton(onClick = { ui.queueLibraryItem(item, QueueAction.Add) }) { Text("Add") }
+            IconButton(onClick = { ui.queueLibraryItem(item, QueueAction.Play) }) {
+                Icon(LmsIcons.PlayCircleOutline, contentDescription = "Play ${item.title}")
+            }
+            IconButton(onClick = { ui.queueLibraryItem(item, QueueAction.Add) }) {
+                Icon(LmsIcons.AddCircleOutline, contentDescription = "Add ${item.title} to queue")
+            }
             Spacer(Modifier.weight(1f))
             DownloadButton(item, ui)
         }
@@ -946,9 +950,11 @@ private fun LibraryRow(items: List<LibraryItem>, index: Int, ui: PlayerUi, itemM
                 if (item.kind != LibraryKind.Artist && item.kind != LibraryKind.Work) {
                     // A track's Play asks the same as a tap on it: only this track, or the rest of the album too.
                     val play = { if (item.kind == LibraryKind.Track) menu = true else ui.queueLibraryItem(item, QueueAction.Play) }
-                    TextButton(onClick = play) { Text("Play") }
+                    IconButton(onClick = play, modifier = Modifier.size(width = 40.dp, height = 48.dp)) {
+                        Icon(LmsIcons.PlayCircleOutline, contentDescription = "Play ${item.title}")
+                    }
                 }
-                TextButton(onClick = { ui.queueLibraryItem(item, QueueAction.Add) }) { Text("Add") }
+                // As in lms-material on a phone, "Append to queue" is in the menu, so the name gets the room.
                 if (item.kind == LibraryKind.Track || item.kind == LibraryKind.Playlist || item.kind == LibraryKind.Album) {
                     DownloadButton(item, ui)
                 }
@@ -1244,8 +1250,8 @@ private fun Cover(url: String?, authHeader: String?, modifier: Modifier) {
 // --- Offline (downloads) ---------------------------------------------------------------------
 
 /**
- * Downloaded playlists, albums and tracks. Tapping a playlist or album opens it; the Play and Add
- * buttons play it on the chosen player (on the phone when that is the offline player).
+ * Downloaded playlists, albums and tracks. Tapping a playlist or album opens it; the Play
+ * button plays it on the chosen player (on the phone when that is the offline player).
  */
 @Composable
 private fun DownloadsList(state: UiState, ui: PlayerUi, menu: ItemMenu) {

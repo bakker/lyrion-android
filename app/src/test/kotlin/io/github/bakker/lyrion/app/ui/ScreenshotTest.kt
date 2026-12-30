@@ -699,7 +699,7 @@ class ScreenshotTest {
     }
 
     /** A stand-in for the view model: every action does nothing. */
-    private object Ui : PlayerUi, PlayerManagerUi, InformationUi, InterfaceUi, BugReportUi {
+    internal object Ui : PlayerUi, PlayerManagerUi, InformationUi, InterfaceUi, BugReportUi {
         override fun buildReport(title: String, description: String, includeLog: Boolean) = BugReport(
             title, description, EnvironmentInfo("0.1.0", "beta", "Android 17 (API 37)", "Samsung SM-S918B", "9.2.0", listOf("SqueezeLite"), "Wi-Fi"),
             screenshots = 2,
