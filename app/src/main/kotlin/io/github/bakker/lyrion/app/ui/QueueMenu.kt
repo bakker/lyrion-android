@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.bakker.lyrion.core.rpc.QueueAction
 import io.github.bakker.lyrion.core.rpc.QueueItem
+import io.github.bakker.lyrion.core.rpc.QueueRemove
 import io.github.bakker.lyrion.core.rpc.QueueSort
 import io.github.bakker.lyrion.core.rpc.QueueTransfer
 
@@ -245,5 +246,77 @@ internal fun ReleaseHeader(tracks: List<QueueItem>, ui: PlayerUi) {
         if (tracks.size > 1 && length > 0) {
             Text(formatTime(length), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 12.dp))
         }
+    }
+}
+
+/**
+ * lms-material's menu of a queue entry, with Move up and down for its dragging; offline only what
+ * works on the phone alone. [selected] are the places picked with "Select", this one not among them.
+ */
+@Composable
+internal fun QueueRowMenuItems(
+    item: QueueItem,
+    current: Int?,
+    last: Int,
+    online: Boolean,
+    ui: PlayerUi,
+    selected: Set<Int>,
+    onSelect: () -> Unit,
+    onMoveHere: () -> Unit,
+    onShowPicture: (String) -> Unit,
+    close: () -> Unit,
+) {
+    @Composable
+    fun entry(text: String, icon: ImageVector, action: () -> Unit) = MenuEntry(text, icon) { close(); action() }
+    val at = item.index
+    val track = item.track
+    var removing by remember { mutableStateOf(false) }
+    entry("Play now", LmsIcons.PlayCircleOutline) { ui.playFromQueue(at) }
+    if (current != null && at != current && at != current + 1) {
+        entry("Move to next in queue", LmsIcons.PlayCircleFilled) { ui.moveQueueItem(at, if (at > current) current + 1 else current) }
+    }
+    if (at > 0) entry("Move up", LmsIcons.ArrowUpward) { ui.moveQueueItem(at, at - 1) }
+    if (at < last) entry("Move down", LmsIcons.ArrowDownward) { ui.moveQueueItem(at, at + 1) }
+    HorizontalDivider()
+    val along = QueueRemove.entries.filter { online && it.fits(track) }
+    if (along.size > 1) {
+        // Remove opens to what goes with it: the track alone, or its whole release, artist...
+        MenuEntry("Remove", LmsIcons.RemoveCircleOutline) { removing = !removing }
+        if (removing) Column(Modifier.padding(start = 24.dp)) {
+            along.forEach { what -> entry(what.title, what.icon) { if (what == QueueRemove.Track) ui.removeFromQueueAt(at) else ui.removeFromQueueWith(item, what) } }
+        }
+    } else {
+        entry("Remove", LmsIcons.RemoveCircleOutline) { ui.removeFromQueueAt(at) }
+    }
+    if (online) {
+        if (!track.isRemote) entry("Add to playlist", LmsIcons.PlaylistAdd) { ui.prepareAddToPlaylist(PlaylistTarget.QueueEntries(listOf(at))) }
+        entry("Select", LmsIcons.CheckBoxOutline, onSelect)
+    }
+    CopyDetailsMenuItem(track.title, listOfNotNull(track.artist, track.album).joinToString(" ").ifEmpty { null }, close)
+    if (selected.isNotEmpty()) entry("Move selection here", LmsIcons.FormatIndentIncrease, onMoveHere)
+    ui.trackCoverUrl(track, 1024)?.let { url -> entry("Show image", LmsIcons.Expand) { onShowPicture(url) } }
+    if (online) entry("More", LmsIcons.More) { ui.openQueueMore(item) }
+}
+
+private val QueueRemove.icon: ImageVector
+    get() = when (this) {
+        QueueRemove.Work -> LmsIcons.ClassicalWork
+        QueueRemove.Disc -> LmsIcons.AlbumMulti
+        QueueRemove.Release -> LmsIcons.Album
+        QueueRemove.Artist -> LmsIcons.Artist
+        QueueRemove.Track -> PlayerIcons.MusicNote
+    }
+
+/** lms-material's toolbar while queue entries are selected. */
+@Composable
+internal fun QueueSelectionToolbar(items: List<QueueItem>, selected: Set<Int>, ui: PlayerUi, onSelect: (Set<Int>) -> Unit) {
+    @Composable
+    fun button(text: String, icon: ImageVector, action: () -> Unit) = IconButton(onClick = action) { Icon(icon, contentDescription = text) }
+    val picked = items.filter { it.index in selected }
+    SelectionBar(selected.size, picked.sumOf { it.track.duration ?: 0.0 }) {
+        button("Remove all selected items", LmsIcons.RemoveCircleOutline) { ui.removeQueueEntries(selected); onSelect(emptySet()) }
+        button("Add to playlist", LmsIcons.PlaylistAdd) { ui.prepareAddToPlaylist(PlaylistTarget.QueueEntries(selected.sorted())); onSelect(emptySet()) }
+        button("Invert selection", LmsIcons.InvertSelect) { onSelect(items.map { it.index }.toSet() - selected) }
+        button("Cancel", LmsIcons.Cancel) { onSelect(emptySet()) }
     }
 }

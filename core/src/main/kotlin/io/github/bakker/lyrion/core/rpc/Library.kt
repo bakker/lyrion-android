@@ -52,6 +52,9 @@ data class LibraryItem(
     val links: TrackLinks? = null,
     /** An album's id at its online service, e.g. "spotify:album:xyz". */
     val extId: String? = null,
+    /** For a playlist: its address, and whether it belongs to an online service, so it can't be changed. */
+    val url: String? = null,
+    val remote: Boolean = false,
 ) {
     /** lms-material's badge for this album; [groupDiscs] is LMS's "group discs" preference ([LmsClient.groupDiscs]). */
     fun grouping(groupDiscs: Boolean): AlbumGrouping =
@@ -95,6 +98,9 @@ internal const val ALBUM_TAGS = "tags:alyjq2ES"
 
 /** What a track in a list is shown with. */
 internal const val TRACK_TAGS = "tags:aAdtcJElyiRse" + TrackText.TAGS
+
+/** u address, x whether it is remote, E its id at an online service. */
+internal const val PLAYLIST_TAGS = "tags:uxE"
 
 data class LibraryPage(val items: List<LibraryItem>, val total: Int)
 
@@ -182,7 +188,7 @@ suspend fun LmsClient.albumTracks(albumId: String): LibraryPage =
 
 /** Saved playlists, as lms-material's My Music > Playlists. */
 suspend fun LmsClient.playlists(): LibraryPage =
-    Library.parsePlaylists(request(null, "playlists", 0, 5000, "tags:u"))
+    Library.parsePlaylists(request(null, "playlists", 0, 5000, PLAYLIST_TAGS))
 
 /** The tracks of a saved playlist, in order. */
 suspend fun LmsClient.playlistTracks(playlistId: String): LibraryPage =
@@ -210,18 +216,20 @@ suspend fun LmsClient.search(term: String, perKind: Int = 30): SearchResults = S
 suspend fun LmsClient.searchWorks(term: String, count: Int): List<LibraryItem> =
     Library.parseWorks(request(null, "works", 0, count, "search:$term")).items
 
+/** The parameter LMS takes the id of such an item in. */
+private fun idKey(kind: LibraryKind) = when (kind) {
+    LibraryKind.Artist -> "artist_id"
+    LibraryKind.Album -> "album_id"
+    LibraryKind.Track -> "track_id"
+    LibraryKind.Work -> "work_id"
+    LibraryKind.Playlist -> "playlist_id"
+    LibraryKind.Genre -> "genre_id"
+    LibraryKind.Year -> "year"
+}
+
 /** Plays, appends or inserts an artist, album or track on [playerId]. */
 suspend fun LmsClient.queueItem(playerId: String, item: LibraryItem, action: QueueAction) {
-    val key = when (item.kind) {
-        LibraryKind.Artist -> "artist_id"
-        LibraryKind.Album -> "album_id"
-        LibraryKind.Track -> "track_id"
-        LibraryKind.Work -> "work_id"
-        LibraryKind.Playlist -> "playlist_id"
-        LibraryKind.Genre -> "genre_id"
-        LibraryKind.Year -> "year"
-    }
-    val params = mutableListOf<Any>("playlistcontrol", "cmd:${action.command}", "$key:${item.id}")
+    val params = mutableListOf<Any>("playlistcontrol", "cmd:${action.command}", "${idKey(item.kind)}:${item.id}")
     item.composerId?.let { params += "composer_id:$it" }
     request(playerId, *params.toTypedArray())
 }
@@ -265,21 +273,53 @@ suspend fun LmsClient.removeFromPlaylist(playlistId: String, tracks: Map<Int, St
     tracks.keys.sortedDescending().forEach { request(null, "playlists", "edit", "cmd:delete", "playlist_id:$playlistId", "index:$it") }
 }
 
-/** Plays or appends several albums, one after the other; [shuffle] as in [queueTracks]. */
-suspend fun LmsClient.queueAlbums(playerId: String, albums: List<LibraryItem>, play: Boolean, shuffle: Boolean = false) {
+/** Plays or appends albums, artists, playlists..., one after the other; [shuffle] as in [queueTracks]. */
+suspend fun LmsClient.queueInTurn(playerId: String, items: List<LibraryItem>, play: Boolean, shuffle: Boolean = false) {
     if (shuffle) request(playerId, "playlist", "shuffle", 1)
-    albums.forEachIndexed { i, album -> queueItem(playerId, album, if (play && i == 0) QueueAction.Play else QueueAction.Add) }
+    items.forEachIndexed { i, item -> queueItem(playerId, item, if (play && i == 0) QueueAction.Play else QueueAction.Add) }
 }
 
-/** lms-material's "More" of a track or album: LMS's own list of its details and what plugins add. */
-fun itemMore(item: LibraryItem) =
-    if (item.kind == LibraryKind.Album) SbCommand(listOf("albuminfo", "items"), listOf("album_id:${item.id}", "menu:1"))
-    else SbCommand(listOf("trackinfo", "items"), listOf("track_id:${item.id}", "menu:1"))
+/**
+ * lms-material's "Append random release to queue": one release of an artist, genre or year.
+ * [filters] as in [albums]. Returns its title, or null when there is none.
+ */
+suspend fun LmsClient.queueRandomRelease(playerId: String, of: LibraryItem, filters: List<String> = emptyList()): String? {
+    val query = listOf<Any>("albums", 0, 1, ALBUM_TAGS, "${idKey(of.kind)}:${of.id}", "sort:random") + filters
+    val album = Library.parseAlbums(request(null, *query.toTypedArray())).items.firstOrNull() ?: return null
+    queueItem(playerId, album, QueueAction.Add)
+    return album.title
+}
 
-/** How lms-material names an album in Favorites: by title and artist, as ids change with a rescan. */
-fun favoriteUrl(album: LibraryItem): String = album.extId ?: buildString {
-    append("db:album.title=").append(encodeUriComponent(album.title))
-    album.links?.artist?.let { append("&contributor.name=").append(encodeUriComponent(it)) }
+/** lms-material's "More": LMS's own list of an item's details and what plugins add; null where it has none. */
+fun itemMore(item: LibraryItem): SbCommand? {
+    val command = when (item.kind) {
+        LibraryKind.Artist -> "artistinfo"
+        LibraryKind.Album -> "albuminfo"
+        LibraryKind.Track -> "trackinfo"
+        LibraryKind.Genre -> "genreinfo"
+        LibraryKind.Year -> "yearinfo"
+        LibraryKind.Playlist -> if (item.remote) return null else "playlistinfo"
+        LibraryKind.Work -> return null
+    }
+    return SbCommand(listOf(command, "items"), listOf("${idKey(item.kind)}:${item.id}", "menu:1"))
+}
+
+/**
+ * How lms-material names an item in Favorites: by title and artist, as ids change with a rescan.
+ * Null for what can't be one.
+ */
+fun favoriteUrl(item: LibraryItem): String? {
+    val name = encodeUriComponent(item.title)
+    return when (item.kind) {
+        LibraryKind.Album -> item.extId
+            ?: ("db:album.title=$name" + item.links?.artist?.let { "&contributor.name=" + encodeUriComponent(it) }.orEmpty())
+        LibraryKind.Artist -> "db:contributor.name=$name"
+        LibraryKind.Genre -> "db:genre.name=$name"
+        LibraryKind.Year -> "db:year.id=${item.id}"
+        LibraryKind.Work -> item.subtitle?.let { "db:work.title=$name&composer.name=" + encodeUriComponent(it) }
+        LibraryKind.Playlist -> item.url
+        LibraryKind.Track -> null
+    }
 }
 
 /** JavaScript's encodeURIComponent, so the address is the one lms-material stores and looks for. */
@@ -289,14 +329,20 @@ private fun encodeUriComponent(s: String): String = java.net.URLEncoder.encode(s
 suspend fun LmsClient.isFavorite(url: String): Boolean =
     (request(null, "favorites", "exists", url)["exists"] as? JsonPrimitive)?.contentOrNull == "1"
 
-/** Adds [album] to Favorites or takes it out, as lms-material does. */
-suspend fun LmsClient.setFavorite(album: LibraryItem, on: Boolean) {
-    val url = favoriteUrl(album)
+/** Adds [item] to Favorites or takes it out, as lms-material does. */
+suspend fun LmsClient.setFavorite(item: LibraryItem, on: Boolean) {
+    val url = favoriteUrl(item) ?: return
     if (!on) {
         request(null, "favorites", "delete", "url:$url")
     } else if (!isFavorite(url)) {
-        val icon = album.artworkId?.let { "icon:music/$it/cover" }
-        request(null, *listOfNotNull("favorites", "add", "url:$url", "title:${album.title}", "type:audio", "hasitems:1", icon).toTypedArray())
+        val icon = when (item.kind) {
+            LibraryKind.Genre -> "icon:html/images/genres.png"
+            LibraryKind.Year -> "icon:html/images/years.png"
+            LibraryKind.Playlist -> "icon:html/images/playlists.png"
+            else -> item.artworkId?.let { "icon:music/$it/cover" }
+        }
+        val title = if (item.kind == LibraryKind.Work) "${item.subtitle}: ${item.title}" else item.title
+        request(null, *listOfNotNull("favorites", "add", "url:$url", "title:$title", "type:audio", "hasitems:1", icon).toTypedArray())
     }
 }
 
@@ -361,7 +407,14 @@ object Library {
 
     fun parsePlaylists(r: JsonObject) = LibraryPage(
         items = r.loop("playlists_loop").mapNotNull { p ->
-            LibraryItem(LibraryKind.Playlist, p.str("id") ?: return@mapNotNull null, p.str("playlist") ?: "Unknown playlist")
+            LibraryItem(
+                LibraryKind.Playlist,
+                p.str("id") ?: return@mapNotNull null,
+                p.str("playlist") ?: "Unknown playlist",
+                url = p.str("url"),
+                // As lms-material: these can't be renamed, changed or deleted.
+                remote = p.str("remote") == "1" || p.str("extid") != null,
+            )
         },
         total = r.int("count") ?: 0,
     )

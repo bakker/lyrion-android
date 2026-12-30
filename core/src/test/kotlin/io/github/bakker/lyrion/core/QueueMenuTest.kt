@@ -13,8 +13,10 @@ import io.github.bakker.lyrion.core.model.Track
 import io.github.bakker.lyrion.core.rpc.LmsClient
 import io.github.bakker.lyrion.core.rpc.QueueControl
 import io.github.bakker.lyrion.core.rpc.QueueItem
+import io.github.bakker.lyrion.core.rpc.QueueRemove
 import io.github.bakker.lyrion.core.rpc.QueueSort
 import io.github.bakker.lyrion.core.rpc.QueueTransfer
+import io.github.bakker.lyrion.core.rpc.removeFromQueue
 import io.github.bakker.lyrion.core.rpc.removeQueueDuplicates
 import io.github.bakker.lyrion.core.rpc.sortQueue
 import io.github.bakker.lyrion.core.rpc.transferQueue
@@ -62,6 +64,38 @@ class QueueMenuTest {
             track(3, "Other title", "Portishead", id = "5"),
         )
         assertEquals(listOf(1, 3), QueueControl.duplicates(queue))
+    }
+
+    @Test
+    fun movesASelectionToOnePlace() {
+        fun after(indexes: List<Int>, to: Int) = "ABCDEF".toMutableList().apply {
+            QueueControl.moves(indexes, to).forEach { (from, dest) -> add(dest, removeAt(from)) }
+        }.joinToString("")
+        assertEquals("BCADEF", after(listOf(0), 2))
+        assertEquals("CABDEF", after(listOf(0, 1), 2))
+        assertEquals("ABEFCD", after(listOf(4, 5), 2))
+        assertEquals("BCAEDF", after(listOf(0, 4), 2))
+    }
+
+    @Test
+    fun removesWhatBelongsTogether() = runTest {
+        val entry = QueueItem(4, Track("1", "Kyrie", "Bach", "Mass", null, null, null, false, disc = 1, artistId = "3", albumId = "9", workId = "5"))
+        assertEquals(QueueRemove.entries, QueueRemove.entries.filter { it.fits(entry.track) })
+        assertEquals(listOf(QueueRemove.Track), QueueRemove.entries.filter { it.fits(track(0, "Radio", null).track) })
+        repeat(2) { reply("{}") }
+        client.removeFromQueue("p", entry, QueueRemove.Release)
+        assertEquals(listOf("playlistcontrol", "cmd:delete", "album_id:9", "library_id:-1"), sent().second)
+        client.removeFromQueue("p", entry, QueueRemove.Artist)
+        assertEquals(listOf("playlistcontrol", "cmd:delete", "artist_id:3", "library_id:-1"), sent().second)
+        reply(
+            """{"playlist_tracks":4,"playlist_loop":[{"playlist index":0,"id":1,"title":"a","album_id":"9","disc":"1"},
+               {"playlist index":1,"id":2,"title":"b","album_id":"9","disc":"2"},{"playlist index":2,"id":3,"title":"c","album_id":"8","disc":"1"},
+               {"playlist index":3,"id":4,"title":"d","album_id":"9","disc":"1"}]}""",
+        )
+        reply("{}")
+        client.removeFromQueue("p", entry, QueueRemove.Disc)
+        sent()
+        assertEquals("p" to listOf("material-skin-client", "remove-queue", "indexes:3,0"), sent())
     }
 
     @Test

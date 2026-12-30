@@ -33,7 +33,7 @@ data class QueuePage(
  * of the whole queue, which costs a second request.
  */
 suspend fun LmsClient.queue(playerId: String, start: Int = 0, count: Int = 500, withDuration: Boolean = true): QueuePage {
-    val page = QueueControl.parse(request(playerId, "status", start, count, STATUS_TAGS))
+    val page = QueueControl.parse(request(playerId, "status", start, count, STATUS_TAGS + "b"))
     if (!withDuration) return page
     // As lms-material asks for it: tag DD gives the length of the whole queue.
     val duration = try {
@@ -90,10 +90,58 @@ suspend fun LmsClient.sortQueue(playerId: String, by: QueueSort, single: Boolean
 /** Removes tracks that come back in the queue, as [QueueControl.duplicates] finds them; returns how many. */
 suspend fun LmsClient.removeQueueDuplicates(playerId: String): Int {
     val gone = QueueControl.duplicates(queue(playerId, 0, 10_000, withDuration = false).items)
-    // From the end, so the places of the others stay the same.
-    if (gone.isNotEmpty()) request(playerId, "material-skin-client", "remove-queue", "indexes:" + gone.sortedDescending().joinToString(","))
+    if (gone.isNotEmpty()) removeFromQueue(playerId, gone)
     return gone.size
 }
+
+/** Removes the entries at [indexes] at once, with lms-material's plugin. */
+suspend fun LmsClient.removeFromQueue(playerId: String, indexes: Collection<Int>) {
+    // From the end, so the places of the others stay the same.
+    request(playerId, "material-skin-client", "remove-queue", "indexes:" + indexes.sortedDescending().joinToString(","))
+}
+
+/** What lms-material's "Remove" of a queue entry takes along, in its order. */
+enum class QueueRemove(val title: String) {
+    Work("Work"),
+    Disc("Disc"),
+    Release("Release"),
+    Artist("Artist"),
+    Track("Track"),
+    ;
+
+    fun fits(track: Track): Boolean = when (this) {
+        Work -> track.workId != null
+        Disc -> track.albumId != null && track.disc != null
+        Release -> track.albumId != null
+        Artist -> track.artistId != null
+        Track -> true
+    }
+}
+
+/** Removes [entry], or everything in the queue of the same work, disc, release or artist. */
+suspend fun LmsClient.removeFromQueue(playerId: String, entry: QueueItem, what: QueueRemove) {
+    val track = entry.track
+    val library = "library_id:${VirtualLibraries.ALL}"
+    when (what) {
+        QueueRemove.Track -> removeFromQueue(playerId, entry.index)
+        QueueRemove.Release -> request(playerId, "playlistcontrol", "cmd:delete", "album_id:${track.albumId}", library)
+        QueueRemove.Artist -> request(playerId, "playlistcontrol", "cmd:delete", "artist_id:${track.artistId}", library)
+        QueueRemove.Disc, QueueRemove.Work -> {
+            val gone = queue(playerId, 0, 10_000, withDuration = false).items.filter { (_, t) ->
+                if (what == QueueRemove.Work) t.workId == track.workId else t.albumId == track.albumId && t.disc == track.disc
+            }
+            if (gone.isNotEmpty()) removeFromQueue(playerId, gone.map { it.index })
+        }
+    }
+}
+
+/** lms-material's "Move selection here": the entries at [indexes] next to the one at [to]. */
+suspend fun LmsClient.moveInQueue(playerId: String, indexes: Collection<Int>, to: Int) {
+    QueueControl.moves(indexes, to).forEach { (from, dest) -> moveInQueue(playerId, from, dest) }
+}
+
+/** lms-material's "More" of a queue entry. */
+fun queueEntryMore(index: Int) = SbCommand(listOf("trackinfo", "items"), listOf("playlist_index:$index", "menu:1"))
 
 /** Plays, appends or inserts a stream or file by its address. */
 suspend fun LmsClient.queueUrl(playerId: String, url: String, action: QueueAction) {
@@ -122,6 +170,19 @@ object QueueControl {
             val newId = t.id?.let { seen.add("i:$it") } ?: true
             !newName || !newId
         }.map { it.index }
+    }
+
+    /**
+     * The single moves, from and to, that bring [indexes] to the entry at [to], as lms-material's
+     * moveQueueItems: what was before it ends up after it, and the other way round.
+     */
+    fun moves(indexes: Collection<Int>, to: Int): List<Pair<Int, Int>> {
+        var before = 0
+        var after = 0
+        return indexes.sorted().filter { it != to }.map { index ->
+            if (index < to) (index - before to to).also { before++ }
+            else (index to to + after + (if (before > 0) 1 else 0)).also { after++ }
+        }
     }
 
     /** The next place in [items] after (or before) position [from] whose title, artist or album has [term]; goes round. */

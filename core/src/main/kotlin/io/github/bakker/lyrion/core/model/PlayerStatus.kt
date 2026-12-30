@@ -41,6 +41,8 @@ data class Track(
     val techInfo: String? = null,
     /** "by X", or who performed, conducted and composed it when it is classical. */
     val credits: String? = null,
+    /** The work it is part of; only asked for in the queue (tag b). */
+    val workId: String? = null,
 )
 
 /** Snapshot of one player's state. */

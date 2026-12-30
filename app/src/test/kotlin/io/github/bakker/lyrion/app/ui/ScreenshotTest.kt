@@ -464,6 +464,24 @@ class ScreenshotTest {
         AlbumMenuItems(album, Ui, itemMenu, select = {}) {}
     }
 
+    @Test fun artistMenu() = shotMenu("artist-menu") {
+        CollectionMenuItems(LibraryItem(LibraryKind.Artist, "6", "Portishead"), Ui, itemMenu, select = {}) {}
+    }
+
+    @Test fun playlistMenu() = shotMenu("playlist-menu") {
+        CollectionMenuItems(LibraryItem(LibraryKind.Playlist, "7", "Sunday", url = "file:///Sunday.m3u"), Ui, itemMenu, select = {}) {}
+    }
+
+    @Test fun queueRowMenu() = shotMenu("queue-row-menu") {
+        QueueRowMenuItems(playing.queue!!.items.last(), 0, 99, online = true, Ui, selected = setOf(0), {}, {}, {}) {}
+    }
+
+    @Test fun queueSelection() = shot("queue-selection") {
+        androidx.compose.material3.Surface(color = androidx.compose.material3.MaterialTheme.colorScheme.background) {
+            QueueSelectionToolbar(playing.queue!!.items, setOf(0, 1), Ui) {}
+        }
+    }
+
     // --- Interface settings: the page, and what its options do -----------------------------------
 
     @Test fun interfaceSettings() = shot("interface-settings") { InterfaceSettingsScreen(playing, Ui) }

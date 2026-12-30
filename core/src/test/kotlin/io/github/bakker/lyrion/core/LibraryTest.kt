@@ -14,7 +14,11 @@ import io.github.bakker.lyrion.core.rpc.groupDiscs
 import io.github.bakker.lyrion.core.rpc.queueItem
 import io.github.bakker.lyrion.core.rpc.LibraryItem
 import io.github.bakker.lyrion.core.rpc.favoriteUrl
-import io.github.bakker.lyrion.core.rpc.queueAlbums
+import io.github.bakker.lyrion.core.rpc.playlists
+import io.github.bakker.lyrion.core.rpc.queueInTurn
+import io.github.bakker.lyrion.core.rpc.queueRandomRelease
+import io.github.bakker.lyrion.core.rpc.removePlaylistDuplicates
+import io.github.bakker.lyrion.core.rpc.renamePlaylist
 import io.github.bakker.lyrion.core.rpc.setFavorite
 import io.github.bakker.lyrion.core.rpc.search
 import io.github.bakker.lyrion.core.rpc.workAlbums
@@ -160,10 +164,65 @@ class LibraryTest {
     }
 
     @Test
+    fun namesOtherFavoritesAsLmsMaterialDoes() {
+        assertEquals("db:contributor.name=AC%2FDC", favoriteUrl(LibraryItem(LibraryKind.Artist, "1", "AC/DC")))
+        assertEquals("db:genre.name=Trip%20Hop", favoriteUrl(LibraryItem(LibraryKind.Genre, "1", "Trip Hop")))
+        assertEquals("db:year.id=1994", favoriteUrl(LibraryItem(LibraryKind.Year, "1994", "1994")))
+        assertEquals("db:work.title=Mass&composer.name=Bach", favoriteUrl(LibraryItem(LibraryKind.Work, "1", "Mass", "Bach")))
+        assertEquals("file:///p.m3u", favoriteUrl(LibraryItem(LibraryKind.Playlist, "1", "p", url = "file:///p.m3u")))
+        assertEquals(null, favoriteUrl(LibraryItem(LibraryKind.Track, "1", "t")))
+    }
+
+    @Test
+    fun queuesARandomRelease() = runTest {
+        reply("""{"count":9,"albums_loop":[{"id":7,"album":"Dummy"}]}""")
+        reply("{}")
+        assertEquals("Dummy", client.queueRandomRelease("p", LibraryItem(LibraryKind.Artist, "3", "Portishead"), listOf("genre_id:2")))
+        val query = sent().second
+        assertEquals(listOf("albums", "0", "1"), query.take(3))
+        assertTrue(query.containsAll(listOf("artist_id:3", "sort:random", "genre_id:2")))
+        assertEquals("p" to listOf("playlistcontrol", "cmd:add", "album_id:7"), sent())
+        reply("""{"count":0}""")
+        assertEquals(null, client.queueRandomRelease("p", LibraryItem(LibraryKind.Year, "1900", "1900")))
+    }
+
+    @Test
+    fun knowsWhichPlaylistsCanBeChanged() = runTest {
+        reply("""{"count":2,"playlists_loop":[{"id":1,"playlist":"Mine","url":"file:///m.m3u","remote":0},{"id":2,"playlist":"Theirs","extid":"spotify:playlist:x"}]}""")
+        val (mine, theirs) = client.playlists().items
+        assertEquals("file:///m.m3u" to false, mine.url to mine.remote)
+        assertTrue(theirs.remote)
+    }
+
+    @Test
+    fun renamesAPlaylistUnlessItWouldReplaceAnother() = runTest {
+        reply("""{"overwritten_playlist_id":8}""")
+        val error = runCatching { client.renamePlaylist("7", "Taken") }.exceptionOrNull()
+        assertTrue(error is java.io.IOException)
+        assertEquals(listOf("playlists", "rename", "playlist_id:7", "newname:Taken", "dry_run:1"), sent().second)
+        assertEquals(1, server.requestCount)
+        reply("{}")
+        reply("{}")
+        client.renamePlaylist("7", "Free")
+        sent()
+        assertEquals(listOf("playlists", "rename", "playlist_id:7", "newname:Free"), sent().second)
+    }
+
+    @Test
+    fun removesDuplicatesFromAPlaylist() = runTest {
+        val tracks = """{"count":3,"playlisttracks_loop":[{"id":1,"title":"Roads","artist":"Portishead"},{"id":2,"title":"Roads","artist":"Other"},{"id":3,"title":"ROADS","artist":"portishead"}]}"""
+        repeat(2) { reply(tracks) }
+        reply("{}")
+        assertEquals(1, client.removePlaylistDuplicates("7"))
+        repeat(2) { sent() }
+        assertEquals(listOf("playlists", "edit", "cmd:delete", "playlist_id:7", "index:2"), sent().second)
+    }
+
+    @Test
     fun queuesSeveralAlbums() = runTest {
         repeat(3) { reply("{}") }
         val albums = listOf("1", "2").map { LibraryItem(LibraryKind.Album, it, "") }
-        client.queueAlbums("p", albums, play = true, shuffle = true)
+        client.queueInTurn("p", albums, play = true, shuffle = true)
         assertEquals(
             listOf(listOf("playlist", "shuffle", "1"), listOf("playlistcontrol", "cmd:load", "album_id:1"), listOf("playlistcontrol", "cmd:add", "album_id:2")),
             List(3) { sent().second },
