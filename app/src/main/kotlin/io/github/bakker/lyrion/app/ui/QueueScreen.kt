@@ -16,6 +16,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,7 +29,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -49,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import io.github.bakker.lyrion.core.model.ShuffleMode
 import io.github.bakker.lyrion.core.rpc.QueueControl
 import io.github.bakker.lyrion.core.rpc.QueueItem
@@ -77,6 +78,11 @@ fun QueueContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
     var search by remember { mutableStateOf<String?>(null) }
     var match by remember { mutableStateOf<Int?>(null) }
     BackHandler(enabled = search != null) { search = null; match = null }
+    // Places in the queue, so a queue that changed starts without a selection.
+    val entries = remember(page?.items) { page?.items.orEmpty().map { it.index to it.track.id } }
+    var selected by remember(entries) { mutableStateOf(emptySet<Int>()) }
+    BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
+    var picture by remember { mutableStateOf<String?>(null) }
     val byRelease = settings.queueAlbumStyle
     // The first track of each release, with its whole run: that row carries the release's header.
     val releases = remember(page?.items, byRelease) {
@@ -113,7 +119,9 @@ fun QueueContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
         val chrome = LocalChrome.current
         val repeat = ui.repeatState(state)
         val term = search
-        if (term != null) {
+        if (selected.isNotEmpty()) {
+            QueueSelectionToolbar(page?.items.orEmpty(), selected, ui) { selected = it }
+        } else if (term != null) {
             QueueSearchBar(
                 term,
                 found = term.isBlank() || match != null,
@@ -178,9 +186,19 @@ fun QueueContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
                 itemsIndexed(page.items, key = { _, it -> it.index }) { pos, item ->
                     releases[item.index]?.let { ReleaseHeader(it, ui) }
                     QueueRow(
-                        item, current = item.index == page.currentIndex, last = last, ui = ui, accent = chrome.accent, online = !state.isOffline,
+                        item, current = item.index == page.currentIndex, ui = ui, accent = chrome.accent,
                         found = pos == match, inRelease = byRelease,
-                    )
+                        selected = (item.index in selected).takeIf { selected.isNotEmpty() },
+                        onSelect = { selected = if (item.index in selected) selected - item.index else selected + item.index },
+                    ) { close ->
+                        QueueRowMenuItems(
+                            item, page.currentIndex, last, online = !state.isOffline, ui, selected - item.index,
+                            onSelect = { selected = selected + item.index },
+                            onMoveHere = { ui.moveQueueEntries(selected, item.index); selected = emptySet() },
+                            onShowPicture = { picture = it },
+                            close = close,
+                        )
+                    }
                     HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
                 }
             }
@@ -205,6 +223,11 @@ fun QueueContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
     }
 
     QueueDialogs(dialog, state, ui) { dialog = null }
+    picture?.let { url ->
+        Dialog(onDismissRequest = { picture = null }) {
+            CoverImage(url, ui.artworkAuthHeader(), Modifier.fillMaxWidth().aspectRatio(1f).clickable { picture = null })
+        }
+    }
 
     if (confirmClear) {
         AlertDialog(
@@ -223,7 +246,18 @@ fun QueueContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
 }
 
 @Composable
-private fun QueueRow(item: QueueItem, current: Boolean, last: Int, ui: PlayerUi, accent: androidx.compose.ui.graphics.Color, online: Boolean = true, found: Boolean = false, inRelease: Boolean = false) {
+private fun QueueRow(
+    item: QueueItem,
+    current: Boolean,
+    ui: PlayerUi,
+    accent: androidx.compose.ui.graphics.Color,
+    found: Boolean = false,
+    inRelease: Boolean = false,
+    /** Whether it is selected; null while nothing is, and a tap plays. */
+    selected: Boolean? = null,
+    onSelect: () -> Unit = {},
+    menuItems: @Composable (close: () -> Unit) -> Unit,
+) {
     val track = item.track
     var menu by remember { mutableStateOf(false) }
     val settings = LocalInterface.current
@@ -236,11 +270,13 @@ private fun QueueRow(item: QueueItem, current: Boolean, last: Int, ui: PlayerUi,
     Row(
         Modifier.fillMaxWidth()
             .background(if (found) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f) else if (current) accent.copy(alpha = 0.28f) else androidx.compose.ui.graphics.Color.Transparent)
-            .clickable { ui.playFromQueue(item.index) }
+            .clickable { if (selected != null) onSelect() else ui.playFromQueue(item.index) }
             .padding(start = 4.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (inRelease) {
+        if (selected != null) {
+            Box(Modifier.size(if (two || inRelease) 52.dp else 76.dp), contentAlignment = Alignment.Center) { SelectBox(selected) }
+        } else if (inRelease) {
             // The cover is in the release's header.
             Box(Modifier.width(52.dp), contentAlignment = Alignment.Center) {
                 if (current) Icon(PlayerIcons.PlayCircle, contentDescription = "Playing", modifier = Modifier.size(22.dp))
@@ -294,21 +330,7 @@ private fun QueueRow(item: QueueItem, current: Boolean, last: Int, ui: PlayerUi,
                 Icon(PlayerIcons.MoreVert, contentDescription = "Actions for ${track.title}", modifier = Modifier.size(20.dp))
             }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text("Play now") }, onClick = { menu = false; ui.playFromQueue(item.index) })
-                if (item.index > 0) {
-                    DropdownMenuItem(text = { Text("Move up") }, onClick = { menu = false; ui.moveQueueItem(item.index, item.index - 1) })
-                }
-                if (item.index < last) {
-                    DropdownMenuItem(text = { Text("Move down") }, onClick = { menu = false; ui.moveQueueItem(item.index, item.index + 1) })
-                }
-                DropdownMenuItem(text = { Text("Remove from queue") }, onClick = { menu = false; ui.removeFromQueueAt(item.index) })
-                if (online && !track.isRemote) {
-                    DropdownMenuItem(
-                        text = { Text("Add to playlist") },
-                        leadingIcon = { Icon(LmsIcons.PlaylistAdd, contentDescription = null) },
-                        onClick = { menu = false; ui.prepareAddToPlaylist(PlaylistTarget.QueueEntry(item.index)) },
-                    )
-                }
+                menuItems { menu = false }
             }
         }
     }

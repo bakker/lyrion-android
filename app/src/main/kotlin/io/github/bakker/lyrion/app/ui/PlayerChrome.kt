@@ -129,6 +129,8 @@ import io.github.bakker.lyrion.core.rpc.Pin
 import io.github.bakker.lyrion.core.rpc.RandomMixSettings
 import io.github.bakker.lyrion.core.rpc.LibraryItem
 import io.github.bakker.lyrion.core.rpc.QueueAction
+import io.github.bakker.lyrion.core.rpc.QueueItem
+import io.github.bakker.lyrion.core.rpc.QueueRemove
 import io.github.bakker.lyrion.core.rpc.QueueSort
 import io.github.bakker.lyrion.core.rpc.QueueTransfer
 import io.github.bakker.lyrion.core.ui.ColourUsage
@@ -206,9 +208,15 @@ interface PlayerUi {
     /** The rest of lms-material's track and album menus, and its toolbar for several selected ones. */
     fun rateLibraryTrack(track: LibraryItem, stars: Int) = Unit
     fun openMore(item: LibraryItem) = Unit
-    suspend fun isFavorite(album: LibraryItem): Boolean = false
-    fun setFavorite(album: LibraryItem, on: Boolean) = Unit
-    /** Tracks, or albums. */
+    suspend fun isFavorite(item: LibraryItem): Boolean = false
+    fun setFavorite(item: LibraryItem, on: Boolean) = Unit
+    /** One release of an artist, genre or year. */
+    fun queueRandomRelease(of: LibraryItem) = Unit
+    fun renamePlaylist(playlist: LibraryItem, name: String) = Unit
+    fun sortPlaylist(playlist: LibraryItem, by: QueueSort, single: Boolean) = Unit
+    fun removePlaylistDuplicates(playlist: LibraryItem) = Unit
+    fun deletePlaylists(playlists: List<LibraryItem>) = Unit
+    /** All of one kind. */
     fun queueItems(items: List<LibraryItem>, play: Boolean, shuffle: Boolean = false) = Unit
     /** [tracks] by their place in the playlist. */
     fun removeFromPlaylist(playlist: LibraryItem, tracks: Map<Int, LibraryItem>) = Unit
@@ -224,6 +232,12 @@ interface PlayerUi {
     fun removeFromQueueAt(index: Int)
     fun moveQueueItem(from: Int, to: Int)
     fun clearWholeQueue()
+
+    /** The rest of lms-material's menu of a queue entry, and its toolbar for several selected ones. */
+    fun removeFromQueueWith(entry: QueueItem, what: QueueRemove) = Unit
+    fun removeQueueEntries(indexes: Set<Int>) = Unit
+    fun moveQueueEntries(indexes: Set<Int>, to: Int) = Unit
+    fun openQueueMore(entry: QueueItem) = Unit
 
     /** The rest of lms-material's queue menu. */
     fun transferQueueTo(playerId: String, how: QueueTransfer) = Unit

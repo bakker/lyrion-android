@@ -116,6 +116,8 @@ class LibraryCache(private val dir: File) {
                         i.disc?.let { put("di", it) }
                         i.rating?.let { put("r", it) }
                         i.extId?.let { put("x", it) }
+                        i.url?.let { put("u", it) }
+                        if (i.remote) put("rm", true)
                         i.links?.let { l ->
                             l.artistId?.let { put("ai", it) }
                             l.artist?.let { put("an", it) }
@@ -150,6 +152,8 @@ class LibraryCache(private val dir: File) {
                     disc = o.str("di")?.toIntOrNull(),
                     rating = o.str("r")?.toIntOrNull(),
                     extId = o.str("x"),
+                    url = o.str("u"),
+                    remote = o.str("rm") == "true",
                     links = TrackLinks(o.str("ai"), o.str("an"), o.str("li"), o.str("ln")).takeIf { it.artistId != null || it.albumId != null },
                 )
             }

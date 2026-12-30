@@ -95,7 +95,15 @@ jobs:
           cp app/build/screenshots/*.png "$shots/$dir/"
           git -C "$shots" add -A
           git -C "$shots" commit -qm "Screenshots of $BRANCH at ${GITHUB_SHA::7}" || exit 0
-          git -C "$shots" push origin HEAD:refs/heads/screenshots
+          # Builds of two branches can get here together: put this commit on top of the other's (each
+          # branch has its own folder) and try again.
+          for attempt in 1 2 3 4 5; do
+            git -C "$shots" push origin HEAD:refs/heads/screenshots && exit 0
+            sleep $((attempt * 2))
+            git -C "$shots" fetch --depth=1 origin screenshots
+            git -C "$shots" rebase -q --onto FETCH_HEAD HEAD~1
+          done
+          exit 1
 
       - name: Upload debug APK
         # Optional: a full artifact storage quota must not fail the build or skip the nightly.

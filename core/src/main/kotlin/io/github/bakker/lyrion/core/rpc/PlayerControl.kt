@@ -154,6 +154,7 @@ object PlayerControl {
             rating = t.num("rating")?.toInt()?.coerceIn(0, 100) ?: 0,
             techInfo = TrackText.techInfo(t),
             credits = TrackText.credits(t),
+            workId = t.str("work_id")?.takeIf { it.isNotBlank() },
         )
     }
 
