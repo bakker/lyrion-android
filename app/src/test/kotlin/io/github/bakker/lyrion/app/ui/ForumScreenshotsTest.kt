@@ -336,7 +336,7 @@ class ForumScreenshotsTest {
             var c = OfflineCatalog()
             names.forEachIndexed { n, (id, name) ->
                 val tracks = if (id == "tide") tide.map(::offline) else (1..9).map { OfflineTrack("$id$it", "Track $it", name.second) }
-                c = c.put(OfflineCollection(OfflineKind.Album, id, name.first, name.second, id, tracks.map { it.id }, 10L - n), tracks)
+                c = c.put(OfflineCollection(OfflineKind.Album, "on-phone-$id", name.first, name.second, id, tracks.map { it.id }, 10L - n), tracks)
                 tracks.forEach { c = c.downloaded(it.id, "${it.id}.flac", 26_000_000, 0) }
             }
             val list = (1..42).map { OfflineTrack("j$it", "Track $it") }
