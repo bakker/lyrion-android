@@ -142,7 +142,7 @@ class PlaybackService : MediaLibraryService() {
             )
             .build()
         addSession(session)
-        carButtons = CarButtons(scope, session, app.playback) { fetchStatus() }
+        carButtons = CarButtons(scope, session, app.playback, { app.settings.carRating }) { fetchStatus() }
         callMonitor = CallMonitor(this, ::onInCallChanged)
 
         scope.launch {

@@ -10,6 +10,7 @@ package io.github.bakker.lyrion.core.library
 
 import io.github.bakker.lyrion.core.rpc.LibraryItem
 import io.github.bakker.lyrion.core.rpc.LibraryKind
+import io.github.bakker.lyrion.core.rpc.TrackLinks
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -112,6 +113,14 @@ class LibraryCache(private val dir: File) {
                         i.album?.let { put("al", it) }
                         i.techInfo?.let { put("ti", it) }
                         i.credits?.let { put("cr", it) }
+                        i.disc?.let { put("di", it) }
+                        i.rating?.let { put("r", it) }
+                        i.links?.let { l ->
+                            l.artistId?.let { put("ai", it) }
+                            l.artist?.let { put("an", it) }
+                            l.albumId?.let { put("li", it) }
+                            l.album?.let { put("ln", it) }
+                        }
                     },
                 )
             }
@@ -137,6 +146,9 @@ class LibraryCache(private val dir: File) {
                     album = o.str("al"),
                     techInfo = o.str("ti"),
                     credits = o.str("cr"),
+                    disc = o.str("di")?.toIntOrNull(),
+                    rating = o.str("r")?.toIntOrNull(),
+                    links = TrackLinks(o.str("ai"), o.str("an"), o.str("li"), o.str("ln")).takeIf { it.artistId != null || it.albumId != null },
                 )
             }
 

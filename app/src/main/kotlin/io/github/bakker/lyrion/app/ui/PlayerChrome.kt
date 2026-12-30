@@ -199,7 +199,14 @@ interface PlayerUi {
     fun queueLibraryItem(item: LibraryItem, action: QueueAction)
 
     /** Plays the album or playlist [list] from [track] on. */
-    fun playFrom(list: LibraryItem, track: LibraryItem) = Unit
+    fun playFrom(list: LibraryItem, track: LibraryItem, discOnly: Boolean = false) = Unit
+
+    /** The rest of lms-material's track menu, and its toolbar for several selected tracks. */
+    fun rateLibraryTrack(track: LibraryItem, stars: Int) = Unit
+    fun openTrackMore(track: LibraryItem) = Unit
+    fun queueTracks(tracks: List<LibraryItem>, play: Boolean, shuffle: Boolean = false) = Unit
+    /** [tracks] by their place in the playlist. */
+    fun removeFromPlaylist(playlist: LibraryItem, tracks: Map<Int, LibraryItem>) = Unit
 
     /** Radio, Favorites, Apps and the lists below them (LMS's SlimBrowse menus). */
     fun browseTap(item: SbItem, term: String? = null) = Unit

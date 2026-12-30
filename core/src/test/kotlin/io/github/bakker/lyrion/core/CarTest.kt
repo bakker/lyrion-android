@@ -18,6 +18,8 @@ import io.github.bakker.lyrion.core.rpc.QueueCopy
 import io.github.bakker.lyrion.core.rpc.SearchResults
 import io.github.bakker.lyrion.core.rpc.copyQueue
 import io.github.bakker.lyrion.core.rpc.playFrom
+import io.github.bakker.lyrion.core.rpc.queueTracks
+import io.github.bakker.lyrion.core.rpc.removeFromPlaylist
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -188,6 +190,37 @@ class CarTest {
         client.libraryId = "lib1"
         client.playFrom("p", LibraryItem(LibraryKind.Playlist, "9", ""), 4, "13")
         assertEquals(listOf("playlistcontrol", "cmd:load", "playlist_id:9", "play_index:4", "library_id:lib1"), sent().second)
+    }
+
+    @Test
+    fun playsOneDiscOfAnAlbum() = runTest {
+        reply("""{"titles_loop":[{"id":11,"title":"a","disc":"1"},{"id":12,"title":"b","disc":"2"},{"id":13,"title":"c","disc":"2"}]}""")
+        reply("{}")
+        client.playFrom("p", LibraryItem(LibraryKind.Album, "7", ""), 0, "13", discOnly = true)
+        sent()
+        assertEquals(listOf("playlistcontrol", "cmd:load", "track_id:12,13", "play_index:1", "library_id:-1"), sent().second)
+    }
+
+    @Test
+    fun queuesSelectedTracks() = runTest {
+        repeat(3) { reply("{}") }
+        client.queueTracks("p", listOf("3", "1", "3"), play = true, shuffle = true)
+        assertEquals(listOf("playlist", "shuffle", "1"), sent().second)
+        assertEquals(listOf("playlistcontrol", "cmd:load", "track_id:3,1", "library_id:-1"), sent().second)
+        assertEquals(listOf("playlistcontrol", "cmd:add", "track_id:3", "library_id:-1"), sent().second)
+    }
+
+    @Test
+    fun removesFromAPlaylistOnlyWhatWasShown() = runTest {
+        val tracks = """{"playlisttracks_loop":[{"id":1,"title":"a"},{"id":2,"title":"b"},{"id":1,"title":"a"}]}"""
+        reply(tracks)
+        repeat(2) { reply("{}") }
+        client.removeFromPlaylist("9", mapOf(0 to "1", 2 to "1"))
+        sent()
+        assertEquals(listOf("playlists", "edit", "cmd:delete", "playlist_id:9", "index:2"), sent().second)
+        assertEquals(listOf("playlists", "edit", "cmd:delete", "playlist_id:9", "index:0"), sent().second)
+        reply(tracks)
+        assertTrue(runCatching { client.removeFromPlaylist("9", mapOf(1 to "1")) }.isFailure)
     }
 
     @Test

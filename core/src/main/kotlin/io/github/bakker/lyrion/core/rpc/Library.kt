@@ -46,12 +46,19 @@ data class LibraryItem(
     val album: String? = null,
     val techInfo: String? = null,
     val credits: String? = null,
+    val disc: Int? = null,
+    /** 0 to 100, as LMS stores it. */
+    val rating: Int? = null,
+    val links: TrackLinks? = null,
 ) {
     /** lms-material's badge for this album; [groupDiscs] is LMS's "group discs" preference ([LmsClient.groupDiscs]). */
     fun grouping(groupDiscs: Boolean): AlbumGrouping =
         if (kind != LibraryKind.Album) AlbumGrouping.None
         else AlbumGrouping.of(discCount, groupCount, contiguousGroups, groupDiscs, ofWork)
 }
+
+/** What a track's "Go to artist" and "Go to release" open. */
+data class TrackLinks(val artistId: String?, val artist: String?, val albumId: String?, val album: String?)
 
 /**
  * lms-material's album badge (its albumGroupingType in js/utils.js): albums whose tracks fall into
@@ -85,7 +92,7 @@ enum class AlbumGrouping {
 internal const val ALBUM_TAGS = "tags:alyjq2E"
 
 /** What a track in a list is shown with. */
-internal const val TRACK_TAGS = "tags:aAdtcJEly" + TrackText.TAGS
+internal const val TRACK_TAGS = "tags:aAdtcJElyiRse" + TrackText.TAGS
 
 data class LibraryPage(val items: List<LibraryItem>, val total: Int)
 
@@ -197,6 +204,10 @@ suspend fun LmsClient.search(term: String, perKind: Int = 30): SearchResults = S
         .map { t -> t.copy(subtitle = listOfNotNull(t.subtitle, t.album).joinToString(" · ").ifBlank { null }, trackNumber = null) },
 )
 
+/** The works a search finds (LMS 9). */
+suspend fun LmsClient.searchWorks(term: String, count: Int): List<LibraryItem> =
+    Library.parseWorks(request(null, "works", 0, count, "search:$term")).items
+
 /** Plays, appends or inserts an artist, album or track on [playerId]. */
 suspend fun LmsClient.queueItem(playerId: String, item: LibraryItem, action: QueueAction) {
     val key = when (item.kind) {
@@ -216,19 +227,44 @@ suspend fun LmsClient.queueItem(playerId: String, item: LibraryItem, action: Que
 /**
  * Replaces the queue with an album or playlist and starts at [trackId] ([index] in the list), as
  * lms-material does when a track in one is tapped. The library is always named: without it LMS
- * filters by the player's own library view, which may not be the list the user sees.
+ * filters by the player's own library view, which may not be the list the user sees. [discOnly]
+ * takes only the disc of an album that the track is on.
  */
-suspend fun LmsClient.playFrom(playerId: String, item: LibraryItem, index: Int, trackId: String?) {
+suspend fun LmsClient.playFrom(playerId: String, item: LibraryItem, index: Int, trackId: String?, discOnly: Boolean = false) {
     val library = "library_id:" + (libraryId ?: VirtualLibraries.ALL)
     if (item.kind == LibraryKind.Album) {
         // By track id, so the order is exactly that of the list.
-        val ids = albumTracks(item.id).items.map { it.id }
+        val tracks = albumTracks(item.id).items
+        val disc = tracks.firstOrNull { it.id == trackId }?.disc
+        val ids = tracks.filter { !discOnly || it.disc == disc }.map { it.id }
         val at = ids.indexOf(trackId).takeIf { it >= 0 } ?: index
         request(playerId, "playlistcontrol", "cmd:load", "track_id:" + ids.joinToString(","), "play_index:$at", library)
     } else {
         request(playerId, "playlistcontrol", "cmd:load", "playlist_id:${item.id}", "play_index:$index", library)
     }
 }
+
+/** Plays or appends the tracks [ids] in order; [shuffle] turns the player's shuffle on first. */
+suspend fun LmsClient.queueTracks(playerId: String, ids: List<String>, play: Boolean, shuffle: Boolean = false) {
+    if (shuffle) request(playerId, "playlist", "shuffle", 1)
+    QueueCopy.addCommands(ids.map { QueueCopy.Entry(it, "") }).forEachIndexed { i, command ->
+        request(playerId, *(if (play && i == 0) command.map { if (it == "cmd:add") "cmd:load" else it } else command).toTypedArray())
+    }
+}
+
+/**
+ * Removes tracks from a saved playlist: [tracks] are their places in it with their ids. LMS removes
+ * by place only, so nothing is removed when the playlist is no longer the one the user saw.
+ */
+suspend fun LmsClient.removeFromPlaylist(playlistId: String, tracks: Map<Int, String>) {
+    val now = playlistTracks(playlistId).items
+    if (tracks.any { (index, id) -> now.getOrNull(index)?.id != id }) throw java.io.IOException("the playlist was changed meanwhile")
+    // From the end, so the places of the others stay the same.
+    tracks.keys.sortedDescending().forEach { request(null, "playlists", "edit", "cmd:delete", "playlist_id:$playlistId", "index:$it") }
+}
+
+/** lms-material's "More" of a track: LMS's own list of its details and what plugins add. */
+fun trackMore(trackId: String) = SbCommand(listOf("trackinfo", "items"), listOf("track_id:$trackId", "menu:1"))
 
 object Library {
     /** Cover URL for an [LibraryItem.artworkId], resized by the server. */
@@ -308,6 +344,9 @@ object Library {
                 album = TrackText.album(t),
                 techInfo = TrackText.techInfo(t),
                 credits = TrackText.credits(t),
+                disc = t.int("disc"),
+                rating = t.int("rating"),
+                links = links(t),
             )
         },
         total = r.int("count") ?: 0,
@@ -327,6 +366,9 @@ object Library {
         },
         total = r.int("count") ?: 0,
     )
+
+    internal fun links(t: JsonObject): TrackLinks? =
+        TrackLinks(t.str("artist_id"), t.str("artist"), t.str("album_id"), t.str("album")).takeIf { it.artistId != null || it.albumId != null }
 
     /** "spotify:album:xyz" -> "spotify", as lms-material's getEmblem reads an extid. */
     fun service(extid: String?): String? = extid?.substringBefore(':')?.takeIf { it.isNotBlank() }

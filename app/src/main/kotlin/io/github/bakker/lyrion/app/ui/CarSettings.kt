@@ -43,6 +43,7 @@ fun CarSettings(
     onAlbumPlays: (Boolean) -> Unit = {},
     onUnplayed: (Boolean) -> Unit = {},
     onRediscover: (Boolean) -> Unit = {},
+    onRating: (Boolean) -> Unit = {},
     onIgnoreConnectPlay: (Boolean) -> Unit = {},
 ) {
     var ordering by remember { mutableStateOf(false) }
@@ -84,6 +85,16 @@ fun CarSettings(
         headlineContent = { Text("Show Rediscover Releases") },
         supportingContent = { Text("Needs the Rediscover Releases plugin in LMS; without it the list stays hidden.") },
         trailingContent = { Switch(checked = state.carRediscover, onCheckedChange = onRediscover) },
+    )
+    ListItem(
+        headlineContent = { Text("Show rating button") },
+        supportingContent = {
+            Text(
+                "One button on Now Playing that shows the track's stars. Each tap goes one step: 5, 4, 3, 2, 1, " +
+                    "none. Two quick taps remove the rating. Needs the Ratings Light plugin in LMS.",
+            )
+        },
+        trailingContent = { Switch(checked = state.carRating, onCheckedChange = onRating) },
     )
     ListItem(
         headlineContent = { Text("Ignore the car's play on connecting") },
