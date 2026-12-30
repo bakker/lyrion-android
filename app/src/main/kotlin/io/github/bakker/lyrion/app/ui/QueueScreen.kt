@@ -10,6 +10,7 @@
 
 package io.github.bakker.lyrion.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -20,8 +21,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
@@ -48,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.bakker.lyrion.core.model.ShuffleMode
+import io.github.bakker.lyrion.core.rpc.QueueControl
 import io.github.bakker.lyrion.core.rpc.QueueItem
 import kotlinx.coroutines.launch
 
@@ -69,11 +72,28 @@ fun QueueContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
     val scope = rememberCoroutineScope()
     val settings = LocalInterface.current
 
+    var dialog by remember { mutableStateOf<QueueDialog?>(null) }
+    // "Search within list": null when closed, and the place of the match that is lit up.
+    var search by remember { mutableStateOf<String?>(null) }
+    var match by remember { mutableStateOf<Int?>(null) }
+    BackHandler(enabled = search != null) { search = null; match = null }
+    val byRelease = settings.queueAlbumStyle
+    // The first track of each release, with its whole run: that row carries the release's header.
+    val releases = remember(page?.items, byRelease) {
+        if (byRelease) QueueControl.releases(page?.items.orEmpty()).associateBy { it.first().index } else emptyMap()
+    }
+
+    fun scrollToRow(pos: Int, animate: Boolean) {
+        scope.launch { if (animate) listState.animateScrollToItem((pos - 2).coerceAtLeast(0)) else listState.scrollToItem((pos - 2).coerceAtLeast(0)) }
+    }
     fun scrollToCurrent(animate: Boolean) {
         val loaded = page ?: return
         val pos = loaded.items.indexOfFirst { it.index == loaded.currentIndex }
-        if (pos < 0) return
-        scope.launch { if (animate) listState.animateScrollToItem((pos - 2).coerceAtLeast(0)) else listState.scrollToItem((pos - 2).coerceAtLeast(0)) }
+        if (pos >= 0) scrollToRow(pos, animate)
+    }
+    fun find(term: String, backwards: Boolean = false, from: Int = match ?: if (backwards) 0 else -1) {
+        match = QueueControl.find(page?.items.orEmpty(), term, from, backwards)
+        match?.let { scrollToRow(it, animate = true) }
     }
     // "Auto-scroll to current track": into view when the queue first loads, and with every new track.
     var scrolled by remember { mutableStateOf(false) }
@@ -92,7 +112,16 @@ fun QueueContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
     ) {
         val chrome = LocalChrome.current
         val repeat = ui.repeatState(state)
-        SubToolbar(
+        val term = search
+        if (term != null) {
+            QueueSearchBar(
+                term,
+                found = term.isBlank() || match != null,
+                onTerm = { search = it; find(it, from = -1) },
+                onStep = { back -> find(term, back) },
+                onClose = { search = null; match = null },
+            )
+        } else SubToolbar(
             title = when {
                 page == null -> "Queue"
                 page.total == 1 -> "1 Track"
@@ -104,20 +133,17 @@ fun QueueContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
                 IconButton(onClick = { menu = true }) { Icon(PlayerIcons.MoreVert, contentDescription = "More") }
                 // lms-material's queue menu, in its order and wording.
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    if (!state.isOffline) {
-                        DropdownMenuItem(
-                            text = { Text("Save queue") },
-                            leadingIcon = { Icon(PlayerIcons.Save, contentDescription = null) },
-                            enabled = page != null && page.total > 0,
-                            onClick = { menu = false; saving = true; ui.prepareSaveQueue() },
-                        )
-                    }
-                    DropdownMenuItem(
-                        text = { Text("Scroll queue to current track") },
-                        leadingIcon = { Icon(PlayerIcons.PlaylistPlay, contentDescription = null) },
-                        enabled = page != null && page.total > 0,
-                        onClick = { menu = false; scrollToCurrent(animate = true) },
-                    )
+                    QueueMenuItems(
+                        online = !state.isOffline,
+                        tracks = page?.total ?: 0,
+                        otherPlayers = state.status?.players.orEmpty().any { it.id != state.selectedPlayerId },
+                        byRelease = byRelease,
+                        onSave = { saving = true; ui.prepareSaveQueue() },
+                        onScroll = { scrollToCurrent(animate = true) },
+                        onSearch = { search = "" },
+                        onToggleView = ui::toggleQueueView,
+                        onOpen = { dialog = it },
+                    ) { menu = false }
                 }
             }
             if (status != null) {
@@ -149,8 +175,12 @@ fun QueueContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
             page.items.isEmpty() -> Text("The queue is empty.", Modifier.padding(16.dp))
             else -> LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState) {
                 val last = page.items.last().index
-                items(page.items, key = { it.index }) { item ->
-                    QueueRow(item, current = item.index == page.currentIndex, last = last, ui = ui, accent = chrome.accent, online = !state.isOffline)
+                itemsIndexed(page.items, key = { _, it -> it.index }) { pos, item ->
+                    releases[item.index]?.let { ReleaseHeader(it, ui) }
+                    QueueRow(
+                        item, current = item.index == page.currentIndex, last = last, ui = ui, accent = chrome.accent, online = !state.isOffline,
+                        found = pos == match, inRelease = byRelease,
+                    )
                     HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
                 }
             }
@@ -174,6 +204,8 @@ fun QueueContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
         )
     }
 
+    QueueDialogs(dialog, state, ui) { dialog = null }
+
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
@@ -191,7 +223,7 @@ fun QueueContent(state: UiState, ui: PlayerUi, cover: CoverArt?) {
 }
 
 @Composable
-private fun QueueRow(item: QueueItem, current: Boolean, last: Int, ui: PlayerUi, accent: androidx.compose.ui.graphics.Color, online: Boolean = true) {
+private fun QueueRow(item: QueueItem, current: Boolean, last: Int, ui: PlayerUi, accent: androidx.compose.ui.graphics.Color, online: Boolean = true, found: Boolean = false, inRelease: Boolean = false) {
     val track = item.track
     var menu by remember { mutableStateOf(false) }
     val settings = LocalInterface.current
@@ -203,12 +235,17 @@ private fun QueueRow(item: QueueItem, current: Boolean, last: Int, ui: PlayerUi,
     val two = !settings.queueThreeLines
     Row(
         Modifier.fillMaxWidth()
-            .background(if (current) accent.copy(alpha = 0.28f) else androidx.compose.ui.graphics.Color.Transparent)
+            .background(if (found) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f) else if (current) accent.copy(alpha = 0.28f) else androidx.compose.ui.graphics.Color.Transparent)
             .clickable { ui.playFromQueue(item.index) }
             .padding(start = 4.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(if (two) 52.dp else 76.dp).clip(coverShape(3.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+        if (inRelease) {
+            // The cover is in the release's header.
+            Box(Modifier.width(52.dp), contentAlignment = Alignment.Center) {
+                if (current) Icon(PlayerIcons.PlayCircle, contentDescription = "Playing", modifier = Modifier.size(22.dp))
+            }
+        } else Box(Modifier.size(if (two) 52.dp else 76.dp).clip(coverShape(3.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
             CoverImage(ui.trackCoverUrl(track, 150), ui.artworkAuthHeader(), Modifier.fillMaxSize())
             if (current) {
                 Icon(
@@ -228,7 +265,7 @@ private fun QueueRow(item: QueueItem, current: Boolean, last: Int, ui: PlayerUi,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            if (!inRelease) Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     if (two) listOfNotNull(artists.ifEmpty { null }, album).joinToString(if (context) " " else " • ") else artists,
                     style = MaterialTheme.typography.bodyMedium,
@@ -241,13 +278,16 @@ private fun QueueRow(item: QueueItem, current: Boolean, last: Int, ui: PlayerUi,
                     Text(formatTime(it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            if (!two) Text(
+            if (!two && !inRelease) Text(
                 album.orEmpty(),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+        if (inRelease) track.duration?.let {
+            Text(formatTime(it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Box {
             IconButton(onClick = { menu = true }, modifier = Modifier.size(width = 32.dp, height = 48.dp)) {

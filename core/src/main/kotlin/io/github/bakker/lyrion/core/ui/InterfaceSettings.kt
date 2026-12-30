@@ -167,6 +167,8 @@ data class InterfaceSettings(
     val queueThreeLines: Boolean = true,
     val queueBackdrop: Boolean = true,
     val queueContext: Boolean = false,
+    /** "Toggle view" in the queue menu: tracks under their release instead of each with its cover. */
+    val queueAlbumStyle: Boolean = false,
     // Track information, screensaver, main menu
     val infoBackdrop: Boolean = true,
     val screensaver: Screensaver = Screensaver.Off,
@@ -218,6 +220,7 @@ data class InterfaceSettings(
         put("queueThreeLines", queueThreeLines)
         put("queueBackdrop", queueBackdrop)
         put("queueContext", queueContext)
+        put("queueAlbumStyle", queueAlbumStyle)
         put("infoBackdrop", infoBackdrop)
         put("screensaver", screensaver.code)
         put("screensaverUrl", screensaverUrl)
@@ -277,6 +280,7 @@ data class InterfaceSettings(
             queueThreeLines = flag("queueThreeLines", queueThreeLines),
             queueBackdrop = flag("queueBackdrop", queueBackdrop),
             queueContext = flag("queueContext", queueContext),
+            queueAlbumStyle = flag("queueAlbumStyle", queueAlbumStyle),
             infoBackdrop = flag("infoBackdrop", infoBackdrop),
             screensaver = Screensaver.entries.firstOrNull { it.code == number("screensaver") } ?: screensaver,
             screensaverUrl = text("screensaverUrl") ?: screensaverUrl,
