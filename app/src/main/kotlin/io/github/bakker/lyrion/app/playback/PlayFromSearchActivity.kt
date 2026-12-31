@@ -26,13 +26,14 @@ import java.util.concurrent.ExecutionException
 
 /**
  * "Play Dummy by Portishead on LyrAMP", asked on the phone. It opens the app and hands the request
- * to [PlaybackService], as Android Auto does by itself. Android Auto needs this activity to exist:
- * it sends spoken requests only to apps that declare one.
+ * to [PlaybackService], as Android Auto does by itself. Google's guide
+ * says some systems need this activity to exist before they send an app spoken requests.
  */
 class PlayFromSearchActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (intent?.action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
+            AppLog.i(TAG, "Opened by a voice request")
             // The app keeps the service bound while it shows.
             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             play(applicationContext, intent.getStringExtra(SearchManager.QUERY).orEmpty())
