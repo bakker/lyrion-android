@@ -124,8 +124,10 @@ class LmsRemotePlayer(
             currentIndex = 0
             lmsIndexes = emptyList()
             return State.Builder()
-                // Android Auto can still start something from the library with no track loaded.
-                .setAvailableCommands(BROWSE_COMMANDS)
+                // Android Auto can still start something from the library with no track loaded. The
+                // assistant wants play and play from search offered at all times, also before the
+                // server has answered: https://developer.android.com/media/implement/assistant
+                .setAvailableCommands(BROWSE_COMMANDS.buildUpon().add(Player.COMMAND_PLAY_PAUSE).build())
                 .setPlaybackState(Player.STATE_IDLE)
                 .build()
         }

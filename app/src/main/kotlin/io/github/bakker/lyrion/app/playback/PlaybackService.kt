@@ -106,6 +106,9 @@ class PlaybackService : MediaLibraryService() {
     private var callMonitor: CallMonitor? = null
     private var pausedForCall = false
 
+    /** The apps that opened the media controls since the service started, each logged once. */
+    private val seenControllers = mutableSetOf<String>()
+
     override fun onCreate() {
         super.onCreate()
         app = application as LyrionApp
@@ -447,6 +450,10 @@ class PlaybackService : MediaLibraryService() {
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
         ): ListenableFuture<MediaSession.ConnectionResult> {
+            // In a bug report this tells whether the assistant ever got as far as LyrAMP.
+            if (controller.packageName != packageName && seenControllers.add(controller.packageName)) {
+                AppLog.i(TAG, "Media controls opened by ${controller.packageName}")
+            }
             val standard = MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller).build()
             if (!controller.isTrusted) return Futures.immediateFuture(standard)
             val commands = standard.availableSessionCommands.buildUpon().apply { CarButtons.COMMANDS.forEach { add(it) } }.build()
@@ -602,6 +609,9 @@ class PlaybackService : MediaLibraryService() {
             startIndex: Int,
             startPositionMs: Long,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            mediaItems.firstNotNullOfOrNull { it.requestMetadata.searchQuery }?.let {
+                AppLog.i(TAG, "Voice request from ${controller.packageName}: \"$it\"")
+            }
             val exo = app.offlinePlayer.exo
             if (mediaSession.player !== exo) {
                 return super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
